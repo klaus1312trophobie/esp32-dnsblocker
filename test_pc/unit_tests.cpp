@@ -9,6 +9,8 @@
 #include <string>
 #include <thread>
 #include <arpa/inet.h>
+#include <sys/socket.h>
+#include <unistd.h>
 #include <vector>
 
 #include "api.h"
@@ -1008,6 +1010,22 @@ static void testUpdater() {
   CHECK(u4.statusJson().find("nicht alle") == std::string::npos);
   CHECK(u4.statusJson().find("Limit") != std::string::npos);
 
+  // Eine Liste dauerhaft kaputt: normal bleibt die alte, bei veralteter Liste wird übernommen
+  {
+    Filter f7;
+    Updater u7(f7, fetch, 1000, path + "7");
+    web["u1"].second = "0.0.0.0 one.com\n";
+    CHECK(u7.runOnce({"u1"}));
+    web["u1"].second = "0.0.0.0 neu7.com\n";
+    CHECK(!u7.runOnce({"u1", "down"}));
+    CHECK(f7.check("one.com", 7, 1) == Verdict::Blocked);
+    CHECK(u7.runOnce({"u1", "down"}, true));
+    CHECK(f7.check("neu7.com", 8, 1) == Verdict::Blocked);
+    CHECK(u7.statusJson().find("nicht alle") != std::string::npos);
+    std::remove((path + "7").c_str());
+    web["u1"].second = "0.0.0.0 one.com\n0.0.0.0 two.com\n";
+  }
+
   // Unveränderte Liste: kein Austausch, kein neues Schreiben in den Flash
   {
     Filter f6;
@@ -1274,6 +1292,159 @@ static void testCanary() {
   CHECK(!c(""));
 }
 
+// ---------- Minutenfenster, Warteschlange, Host-Prüfung, Firmware-Bewährung ----------
+
+static void testHardening() {
+  gTest = "hardening";
+  MinuteWindow w;
+  CHECK_EQ(w.update(0, 0), 0u);
+  CHECK_EQ(w.update(5000, 3), 3u);
+  CHECK_EQ(w.update(5100, 4), 4u);
+  CHECK_EQ(w.update(10000, 0), 0u);  // zurückgesetzt: nie riesig
+  CHECK_EQ(w.update(15000, 2), 2u);
+  for (uint64_t t = 20000; t <= 200000; t += 5000) w.update(t, 100);
+  CHECK_EQ(w.update(205000, 100), 0u);  // alte Zuwächse fallen nach ~60 s heraus
+  CHECK_EQ(w.update(205100, 107), 7u);
+
+  // Nach einem Wechsel zählen Einträge an den alten Hauptserver nicht gegen den neuen
+  PendingTable t;
+  int a = t.insert(1, 1, 1, 1, 1, 100, 0);  // Hauptserver 0
+  (void)a;
+  size_t misses = 99;
+  CHECK_EQ(t.expire(5000, 4000, 1, &misses), 1u);  // unbeantwortet (Statistik) ...
+  CHECK_EQ(misses, 0u);                             // ... aber kein Aussetzer von Server 1
+  t.insert(1, 1, 1, 1, 1, 100, 0);
+  CHECK_EQ(t.expire(5000, 4000, 0, &misses), 1u);
+  CHECK_EQ(misses, 1u);
+
+  // Volle Tabelle: beantwortete Einträge werden verdrängt, unbeantwortete nicht
+  PendingTable f;
+  std::vector<int> ids;
+  for (size_t i = 0; i < PendingTable::kSlots; i++) ids.push_back(f.insert(1, 1, 1, 1, 1, 100 + i, 0));
+  int ev = 7;
+  CHECK_EQ(f.insert(ClientAddr::v4(2, 2), 2, 2, 1, 9000, 5, nullptr, 0, 0, &ev), -1);
+  CHECK_EQ(ev, -1);
+  f.markAnswered((uint16_t)ids[10]);
+  f.markAnswered((uint16_t)ids[3]);  // der ältere von beiden
+  int got = f.insert(ClientAddr::v4(2, 2), 2, 2, 1, 9000, 5, nullptr, 0, 1, &ev);
+  CHECK(got >= 0);
+  CHECK_EQ(ev, 0);
+  CHECK(f.find((uint16_t)ids[3]) == nullptr);
+  CHECK(f.find((uint16_t)ids[10]) != nullptr);
+  CHECK_EQ(f.inUse(), PendingTable::kSlots);
+
+  // Host-Header
+  for (const char* h : {"", "192.168.178.253", "192.168.178.253:80", "[fe80::1]:80", "dnsblocker", "DnsBlocker.local",
+                        "dnsblocker.fritz.box.", "dnsblocker.lan:80"})
+    CHECK(hostAllowed(h, "dnsblocker"));
+  for (const char* h : {"evil.com", "dnsblocker.evil.com", "xdnsblocker", "192.168.178.253.nip.io", "1.2.3.4.5",
+                        "localhost.evil.com"})
+    CHECK(!hostAllowed(h, "dnsblocker"));
+
+  // Firmware-Bewährung
+  FirmwareCheck c;
+  c.dnsStarted = true;
+  c.wifiConnected = true;
+  c.uptimeMs = 60000;
+  c.selfTestsOk = 3;
+  c.forwardingOk = true;
+  CHECK(checkFirmware(c) == FirmwareVerdict::Wait);  // noch zu früh
+  c.uptimeMs = 90000;
+  CHECK(checkFirmware(c) == FirmwareVerdict::Confirm);
+  c.updateRunning = true;
+  CHECK(checkFirmware(c) == FirmwareVerdict::Wait);  // erst nach dem Listen-Update
+  c.updateRunning = false;
+  c.consecutiveFails = 1;
+  CHECK(checkFirmware(c) == FirmwareVerdict::Wait);
+  c.consecutiveFails = 0;
+  c.forwardingOk = false;
+  CHECK(checkFirmware(c) == FirmwareVerdict::Wait);
+  c.uptimeMs = 10 * 60000;
+  CHECK(checkFirmware(c) == FirmwareVerdict::Rollback);  // leitet nie weiter
+  c.wifiConnected = false;
+  CHECK(checkFirmware(c) == FirmwareVerdict::Wait);  // ohne WLAN nicht urteilen
+  c.wifiConnected = true;
+  c.updateRunning = true;
+  CHECK(checkFirmware(c) == FirmwareVerdict::Wait);  // Update läuft: 15 Min
+  c.uptimeMs = 15 * 60000;
+  CHECK(checkFirmware(c) == FirmwareVerdict::Rollback);
+  FirmwareCheck d;
+  d.uptimeMs = 30000;
+  CHECK(checkFirmware(d) == FirmwareVerdict::Rollback);  // DNS-Server ging nicht auf
+
+  // Abstürze in Folge
+  CHECK_EQ(nextCrashStreak(2, true, BootKind::Crash), 3u);
+  CHECK_EQ(nextCrashStreak(0, true, BootKind::HealthRestart), 1u);
+  CHECK_EQ(nextCrashStreak(5, true, BootKind::Other), 0u);
+  CHECK_EQ(nextCrashStreak(5, true, BootKind::PowerOn), 0u);
+  CHECK_EQ(nextCrashStreak(5, false, BootKind::Crash), 0u);
+
+  // Doppelte Einträge zwischen Listen belegen keinen Platz
+  DomainSet s(10);
+  Filter dummy;
+  for (int i = 0; i < 6; i++) {
+    std::string n = "a" + std::to_string(i) + ".com";
+    s.add(n.data(), n.size(), true);
+  }
+  s.finalize();
+  for (int i = 0; i < 10; i++) {  // 6 davon doppelt, 4 neu
+    std::string n = "a" + std::to_string(i) + ".com";
+    CHECK(s.add(n.data(), n.size(), true));
+  }
+  s.finalize();
+  CHECK_EQ(s.size(), 10u);
+  CHECK(!s.limitReached());
+  CHECK(s.contains("x.a9.com", 8));
+}
+
+// Echte Anfrage über den Server (mit Weiterleitung an einen Mini-Upstream)
+static void testProbe() {
+  gTest = "probe";
+  int up = socket(AF_INET, SOCK_DGRAM, 0);
+  sockaddr_in ua{};
+  ua.sin_family = AF_INET;
+  ua.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  CHECK(bind(up, (sockaddr*)&ua, sizeof(ua)) == 0);
+  socklen_t ul = sizeof(ua);
+  getsockname(up, (sockaddr*)&ua, &ul);
+  std::atomic<bool> stop{false};
+  std::thread upstream([&] {
+    timeval tv{0, 100000};
+    setsockopt(up, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    uint8_t b[512];
+    while (!stop) {
+      sockaddr_in from;
+      socklen_t fl = sizeof(from);
+      ssize_t n = recvfrom(up, b, sizeof(b), 0, (sockaddr*)&from, &fl);
+      if (n < 12) continue;
+      Question q;
+      if (parseQuestion(b, (size_t)n, q, false) != ParseResult::Ok) continue;
+      uint8_t out[512];
+      size_t len = buildBlockedResponse(b, q, out, sizeof(out), 60);
+      if (std::string(q.name) == "kaputt.example") out[3] = (uint8_t)((out[3] & 0xF0) | kRcodeServFail);
+      sendto(up, out, len, 0, (sockaddr*)&from, fl);
+    }
+  });
+  Filter f;
+  Stats st(10);
+  ServerConfig cfg;
+  cfg.port = (uint16_t)(20000 + randomU32() % 20000);
+  cfg.bindIp = htonl(INADDR_LOOPBACK);
+  cfg.upstreams.push_back(ua);
+  DnsServer srv(f, st, cfg);
+  CHECK(srv.open());
+  std::thread t([&] { srv.runUdp(stop); });
+  uint32_t lo = htonl(INADDR_LOOPBACK);
+  CHECK(dnsProbe(lo, cfg.port, "example.com", 1500));
+  CHECK(!dnsProbe(lo, cfg.port, "kaputt.example", 800));  // SERVFAIL ist kein Erfolg
+  CHECK(!dnsProbe(lo, cfg.port, "a..b", 200));
+  stop = true;
+  t.join();
+  upstream.join();
+  srv.close();
+  close(up);
+}
+
 // ---------- Status-LED ----------
 
 static void testStatusLed() {
@@ -1317,9 +1488,13 @@ static void testStatusLed() {
   CHECK(ledColor(S::NoBlocklist, 0, 255).g > 0 && ledColor(S::NoBlocklist, 0, 255).b == 0);
 
   LedInputs u = ok;
-  u.upstreamTimeoutsLastMinute = 2;
+  u.upstreamTimeoutsLastMinute = 4;
+  CHECK(ledState(u) == S::Off);  // einzelne Aussetzer sind normal
+  u.upstreamTimeoutsLastMinute = 5;
+  CHECK(ledState(u) == S::UpstreamTrouble);
+  u.forwardedLastMinute = 240;  // 5 von 240 = 2 % -> kein Alarm
   CHECK(ledState(u) == S::Off);
-  u.upstreamTimeoutsLastMinute = 3;
+  u.upstreamTimeoutsLastMinute = 60;  // jede vierte
   CHECK(ledState(u) == S::UpstreamTrouble);
 
   // Wichtigstes Problem gewinnt
@@ -1370,6 +1545,8 @@ int main() {
       {"Status-LED", testStatusLed},
       {"Client-Adressen IPv4/IPv6", testNetAddr},
       {"Signal-Domains", testCanary},
+      {"Absicherung", testHardening},
+      {"Test-Anfrage über den Server", testProbe},
   };
   for (auto& t : tests) {
     int before = gFail;

@@ -27,14 +27,17 @@
 #define HOSTNAME "dnsblocker"
 
 // ---- Sperrlisten (Startwert, später in der Weboberfläche änderbar) ----
-// Hagezi Multi "Normal": guter Mittelweg aus Werbung/Tracking blocken und
-// wenig kaputten Seiten. Mehrere Listen mit \n trennen.
+// Hagezi Multi "Pro" (Werbung, Tracker, Schadseiten; kaum Einschränkungen), dazu die
+// Bedrohungsliste "mini" (Phishing, Malware, Betrug) und die DoH-Server (Umgehung).
+// Weitere Listen lassen sich in der Weboberfläche anklicken. Mehrere mit \n trennen.
 #define DEFAULT_BLOCKLISTS \
-  "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/multi.txt\n" \
+  "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/pro.txt\n" \
+  "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/tif.mini.txt\n" \
   "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/doh.txt"
 
-// Höchstzahl Domains im Speicher (8 Byte pro Domain, 300.000 = 2,4 MB PSRAM)
-#define MAX_DOMAINS 300000
+// Höchstzahl Domains im Speicher (8 Byte pro Domain, 380.000 = 3 MB PSRAM; beim Update
+// liegen alte und neue Liste gleichzeitig im PSRAM und zwei Dateien im 7-MB-Dateisystem)
+#define MAX_DOMAINS 380000
 // Um wie viel Uhr (nachts) die Listen täglich neu geladen werden. Während des
 // Downloads (~1 Min) antwortet der ESP etwas langsamer – nachts stört das niemanden.
 #define UPDATE_HOUR 4

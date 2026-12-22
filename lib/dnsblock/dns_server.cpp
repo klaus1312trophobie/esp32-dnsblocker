@@ -79,8 +79,10 @@ static void setTimeouts(int fd, int ms) {
   setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
 }
 
-static bool readExact(int fd, uint8_t* p, size_t n) {
+// deadline: Zeitpunkt (monoMs), nach dem abgebrochen wird – auch wenn Byte für Byte etwas kommt
+static bool readExact(int fd, uint8_t* p, size_t n, uint64_t deadline) {
   while (n) {
+    if (monoMs() >= deadline) return false;
     ssize_t r = recv(fd, p, n, 0);
     if (r < 0 && errno == EINTR) continue;
     if (r <= 0) return false;
@@ -260,13 +262,14 @@ void DnsServer::onClientPacket(int fd, uint8_t* buf, size_t n, const ClientAddr&
     sendToClient(from, reply, rl);
     return;
   }
-  int id;
+  int id, evicted;
+  uint8_t cur = (uint8_t)(upIdx_ % cfg_.upstreams.size());
   {
     std::lock_guard<std::mutex> lock(pendingMutex_);
     id = pending_.insert(from, q.id, domainKey(q.name, q.nameLen, false), q.qtype, now,
-                         (uint8_t)(randomU32() & 0xFF), buf, n,
-                         (uint8_t)(upIdx_ % cfg_.upstreams.size()));
+                         (uint8_t)(randomU32() & 0xFF), buf, n, cur, &evicted);
   }
+  if (evicted == cur) primaryMissed(1);  // verdrängt, ohne dass der Hauptserver je antwortete
   bool sent = false;
   if (id >= 0) {
     wr16(buf, (uint16_t)id);
@@ -350,6 +353,7 @@ void DnsServer::runUdp(const std::atomic<bool>& stop) {
     }
     timeval tv{0, 200000};
     int r = select(maxFd + 1, &rf, nullptr, nullptr, &tv);
+    if (r < 0) usleep(10000);  // bei einem Socket-Fehler nicht mit 100 % CPU im Kreis laufen
     uint64_t now = monoMs();
     if (r > 0) {
       // Erst Antworten vom Upstream abholen, dann neue Anfragen (max. 64 pro Runde).
@@ -378,10 +382,11 @@ void DnsServer::runUdp(const std::atomic<bool>& stop) {
       size_t expired, misses;
       {
         std::lock_guard<std::mutex> lock(pendingMutex_);
-        expired = pending_.expire(now, cfg_.upstreamTimeoutMs, &misses);
+        expired = pending_.expire(now, cfg_.upstreamTimeoutMs,
+                                  (uint8_t)(upIdx_ % cfg_.upstreams.size()), &misses);
       }
       if (expired) stats_.addUpstreamTimeouts(expired);
-      if (expired + misses) primaryMissed((uint32_t)(expired + misses));
+      if (misses) primaryMissed((uint32_t)misses);
       // Ausweichanfrage: nach hedgeMs ohne Antwort dieselbe Anfrage an den anderen Upstream
       if (cfg_.hedgeMs && cfg_.upstreams.size() > 1) {
         // Zwischenspeicher ist Teil des Objekts (nicht auf dem Stack: ein Eintrag ist ~370 Byte,
@@ -431,13 +436,14 @@ void DnsServer::handleTcpConnection(int fd) {
   ClientAddr clientIp;
   if (getpeername(fd, (sockaddr*)&peer, &pl) == 0) clientIp = fromSockaddr((sockaddr*)&peer);
   std::vector<uint8_t> q, out;
+  const uint64_t deadline = monoMs() + cfg_.tcpMaxMs;
   for (int i = 0; i < 16; i++) {  // mehrere Anfragen pro Verbindung sind erlaubt
     uint8_t lb[2];
-    if (!readExact(fd, lb, 2)) return;
+    if (!readExact(fd, lb, 2, deadline)) return;
     size_t len = rd16(lb);
     if (len < kHeaderLen) return;
     q.resize(len);
-    if (!readExact(fd, q.data(), len)) return;
+    if (!readExact(fd, q.data(), len, deadline)) return;
     if (!answerSync(q.data(), len, clientIp, out)) return;
     uint8_t ob[2];
     wr16(ob, (uint16_t)out.size());
@@ -491,10 +497,11 @@ bool DnsServer::tcpForward(const uint8_t* q, size_t n, std::vector<uint8_t>& out
       setTimeouts(fd, cfg_.tcpIoTimeoutMs);
       uint8_t lb[2];
       wr16(lb, (uint16_t)n);
-      if (writeAll(fd, lb, 2) && writeAll(fd, q, n) && readExact(fd, lb, 2)) {
+      const uint64_t deadline = monoMs() + (uint64_t)cfg_.tcpIoTimeoutMs;
+      if (writeAll(fd, lb, 2) && writeAll(fd, q, n) && readExact(fd, lb, 2, deadline)) {
         size_t len = rd16(lb);
         out.resize(len);
-        ok = len >= kHeaderLen && readExact(fd, out.data(), len);
+        ok = len >= kHeaderLen && readExact(fd, out.data(), len, deadline);
       }
     }
     ::close(fd);

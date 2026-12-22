@@ -32,7 +32,9 @@ class Updater {
   Updater(Filter& filter, Fetcher fetcher, size_t maxEntries, std::string savePath);
 
   // Läuft synchron (auf dem ESP in einem eigenen Task). false = Liste nicht ersetzt.
-  bool runOnce(const std::vector<std::string>& urls);
+  // acceptPartial: auch übernehmen, wenn einzelne Listen ausfallen (wenn die alte Liste schon
+  // tagelang alt ist – sonst würde eine dauerhaft kaputte Adresse alle Updates blockieren).
+  bool runOnce(const std::vector<std::string>& urls, bool acceptPartial = false);
   // Gespeicherte Liste vom Flash laden (beim Start, damit sofort geblockt wird).
   bool loadSaved();
 

@@ -65,6 +65,7 @@ class DomainSet {
   size_t cap_ = 0;
   size_t max_;
   bool sorted_ = true;
+  size_t sortedN_ = 0;  // so viele Einträge sind sortiert und doppelt-frei (vom letzten finalize)
   bool limitHit_ = false;
 };
 

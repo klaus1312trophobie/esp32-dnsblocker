@@ -66,7 +66,7 @@ bool Updater::save(const DomainSet& set) {
   return true;
 }
 
-bool Updater::runOnce(const std::vector<std::string>& urls) {
+bool Updater::runOnce(const std::vector<std::string>& urls, bool acceptPartial) {
   bool expected = false;
   if (!running_.compare_exchange_strong(expected, true)) return false;  // läuft schon
   uint64_t start = monoMs();
@@ -89,6 +89,7 @@ bool Updater::runOnce(const std::vector<std::string>& urls) {
     std::string err;
     r.status = fetcher_(url, [&](const char* d, size_t n) { parser.feed(d, n); }, err);
     parser.finish();
+    set->finalize();  // entdoppeln, damit die nächste Liste keinen Platz an Doppelte verliert
     r.added = parser.added();
     r.error = err;
     // Limit erreicht = Liste wurde gelesen, nur nicht alles passte rein: kein Fehler.
@@ -108,7 +109,7 @@ bool Updater::runOnce(const std::vector<std::string>& urls) {
   set->shrinkToFit();
 
   bool hadOld = filter_.gravitySize() > 0;
-  bool replace = anyOk && set->size() > 0 && (allOk || !hadOld);
+  bool replace = anyOk && set->size() > 0 && (allOk || !hadOld || acceptPartial);
   std::string msg;
   if (replace) {
     // Unveränderte Liste: nichts austauschen und den Flash nicht neu beschreiben

@@ -5,7 +5,9 @@
   (oder einfach: pio run -e ota -t upload)
 
 Das Passwort steht in ota_secret.ini. Der ESP prüft die Firmware vollständig,
-bevor er sie aktiviert – bei einem Abbruch läuft die alte einfach weiter.
+bevor er sie aktiviert – bei einem Abbruch läuft die alte einfach weiter. Die neue
+Firmware muss sich danach bewähren (Selbsttests + weitergeleitete Anfrage); stürzt sie
+ab oder arbeitet sie nicht richtig, stellt der ESP selbst die alte wieder her.
 """
 import configparser
 import json
@@ -22,6 +24,18 @@ cfg.read(os.path.join(root, "ota_secret.ini"))
 password = cfg.get("ota", "password", fallback="")
 if len(password) < 9:
     sys.exit("Kein gültiges Passwort in ota_secret.ini")
+
+
+
+def status():
+    try:
+        return json.load(urllib.request.urlopen(f"http://{ip}/api/status", timeout=3))
+    except Exception:
+        return None
+
+
+before = status()
+old_part = before["system"].get("partition") if before else None
 
 data = open(image, "rb").read()
 boundary = uuid.uuid4().hex
@@ -40,14 +54,28 @@ except Exception as e:
     sys.exit(f"Fehler: {e}")
 
 print("Warte auf Neustart ...", flush=True)
-time.sleep(4)
-for _ in range(60):
-    try:
-        s = json.load(urllib.request.urlopen(f"http://{ip}/api/status", timeout=2))
-        if s["uptime_ms"] < 60000:
-            print(f"Neue Firmware läuft ({s['system'].get('firmware')}), Sperrliste: {s['gravity']} Domains")
-            sys.exit(0)
-    except Exception:
-        pass
+t1 = time.time()
+s = None
+while time.time() - t1 < 90:
+    s = status()
+    if s and s["uptime_ms"] < (time.time() - t1 + 5) * 1000:  # wirklich neu gestartet
+        break
+    s = None
     time.sleep(1)
-sys.exit("ESP meldet sich nicht zurück – bitte Weboberfläche prüfen")
+if not s:
+    sys.exit("ESP meldet sich nicht zurück – bitte Weboberfläche prüfen")
+new_part = s["system"].get("partition")
+if new_part is None or (old_part and new_part == old_part):
+    sys.exit("FEHLGESCHLAGEN: Es läuft wieder die alte Firmware (die neue wurde zurückgerollt).")
+print(f"Neue Firmware läuft ({s['system'].get('firmware')}, {new_part}). Bewährungsprobe (~2 Min) ...", flush=True)
+t2 = time.time()
+while time.time() - t2 < 16 * 60:
+    s = status()
+    if s:
+        if s["system"].get("partition") != new_part:
+            sys.exit("ZURÜCKGEROLLT: die neue Firmware hat sich nicht bewährt, die alte läuft wieder.")
+        if s["system"].get("fw_confirmed"):
+            print(f"Bewährt und übernommen. Sperrliste: {s['gravity']} Domains")
+            sys.exit(0)
+    time.sleep(5)
+sys.exit("Noch nicht bestätigt – bitte später in der Weboberfläche unter System nachsehen.")

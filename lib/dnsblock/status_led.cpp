@@ -2,6 +2,18 @@
 
 namespace dnsb {
 
+uint64_t MinuteWindow::update(uint64_t nowMs, uint64_t value) {
+  if (value < lastValue_) n_ = 0;  // Zähler zurückgesetzt
+  lastValue_ = value;
+  if (n_ == 0 || nowMs - lastSlotMs_ >= 5000) {
+    samples_[n_ % 12] = value;
+    n_++;
+    lastSlotMs_ = nowMs;
+  }
+  uint64_t oldest = n_ >= 12 ? samples_[n_ % 12] : samples_[0];
+  return value - oldest;
+}
+
 LedState ledState(const LedInputs& in) {
   // Kurze WLAN-Aussetzer (unter 5 s) nicht anzeigen
   if (!in.wifiConnected && in.wifiDownForMs >= 5000) return LedState::WifiDown;
@@ -9,7 +21,9 @@ LedState ledState(const LedInputs& in) {
   // Beim allerersten Start lädt die Liste noch: erst nach 3 Minuten als Problem zeigen
   if (in.gravitySize == 0 && (!in.updateRunning || in.uptimeMs > 180000) && in.uptimeMs > 30000)
     return LedState::NoBlocklist;
-  if (in.upstreamTimeoutsLastMinute >= 3) return LedState::UpstreamTrouble;
+  // Einzelne Aussetzer sind normal: erst ab 5 pro Minute UND mindestens jeder vierten Anfrage.
+  if (in.upstreamTimeoutsLastMinute >= 5 && in.upstreamTimeoutsLastMinute * 4 >= in.forwardedLastMinute)
+    return LedState::UpstreamTrouble;
   return LedState::Off;
 }
 

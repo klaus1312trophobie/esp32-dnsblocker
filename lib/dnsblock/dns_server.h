@@ -32,6 +32,7 @@ struct ServerConfig {
   uint32_t failoverAfterTimeouts = 3;   // so viele Aussetzer in Folge -> nächster Upstream
   uint64_t hedgeMs = 500;               // so lange ohne Antwort -> zusätzlich den zweiten Upstream fragen (0 = aus)
   int tcpIoTimeoutMs = 3000;
+  uint64_t tcpMaxMs = 10000;            // höchstens so lange pro TCP-Verbindung (gegen Trödler)
 };
 
 // "9.9.9.9" oder "9.9.9.9:53" -> sockaddr_in. false bei Fehler.

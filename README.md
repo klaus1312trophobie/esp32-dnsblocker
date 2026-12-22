@@ -13,7 +13,10 @@ Er beantwortet nur die Frage „welche IP hat diese Domain?“, das kostet weder
 
 ## Was er kann
 
-- Sperrt Domains aus Sperrlisten (Standard: Hagezi Multi Normal), bis 300.000 Domains im PSRAM
+- Sperrt Domains aus Sperrlisten, bis 380.000 im PSRAM. Standard: **Hagezi Pro** (Werbung, Tracker),
+  **Threat Intelligence mini** (Phishing, Malware, Betrug) und die **DoH-Server** – zusammen rund
+  335.000 Domains. Weitere (Light/Normal statt Pro, Fake-Shops, Geräte-Tracker …) lassen sich in der
+  Weboberfläche unter *Sperrlisten* anklicken. Klemmt eine Seite: Domain als Ausnahme eintragen.
 - Lädt die Listen jede Nacht um 4 Uhr per HTTPS neu (mit echter Zertifikatsprüfung) und speichert
   sie im Flash – nur wenn sich etwas geändert hat. Nach einem Stromausfall blockt er sofort wieder.
 - Weboberfläche unter `http://dnsblocker.local` bzw. der festen IP (siehe unten)
@@ -62,6 +65,10 @@ wird sie automatisch in die Firmware gepackt.
 - **Nutzt dein WLAN eine Nachtabschaltung** (FritzBox „Nachtschaltung“): Dann startet der ESP nachts alle 15 Minuten
   neu. Das schadet nicht, aber in der Zeit gibt es dann ohnehin kein WLAN.
 
+- **Absturzschutz:** Nach 3 Abstürzen in Folge läuft nur das Nötigste (*Sicherheitsmodus*: nur
+  weiterleiten, keine Sperrliste, kein Listen-Update), damit das Internet geht. Nach Strom aus/an
+  wieder normal. Endete das Listen-Update im Absturz, wartet er eine Stunde.
+
 ## Status-LED
 
 Die RGB-LED auf dem Board ist normalerweise **aus**. Sie leuchtet nur bei Problemen:
@@ -72,7 +79,7 @@ Die RGB-LED auf dem Board ist normalerweise **aus**. Sie leuchtet nur bei Proble
 | rot blinkend | WLAN weg |
 | rot dauerhaft | Selbsttest schlägt fehl (Neustart folgt gleich) |
 | orange | keine Sperrliste geladen, es wird nichts geblockt |
-| lila blinkend | Internet/Quad9 antwortet nicht |
+| lila blinkend | Internet/Quad9 antwortet nicht (mind. jede 4. Anfrage, ab 5 pro Minute) |
 
 Der aktuelle Zustand steht auch in der Weboberfläche unter *System*. In `config.h`:
 `STATUS_LED_MODE 0` schaltet die LED ganz ab, `STATUS_LED_BRIGHTNESS` stellt die Helligkeit ein.
@@ -120,6 +127,11 @@ pio run -e ota -t upload
 Das Passwort steht in `ota_secret.ini` (Vorlage: `ota_secret.example.ini`, nicht weitergeben).
 Der ESP prüft die neue Firmware vollständig, bevor er sie aktiviert; geht etwas schief, läuft die
 alte weiter. DNS fällt nur für ein paar Sekunden beim Neustart aus.
+
+**Bewährungsprobe:** Eine neue Firmware wird erst übernommen, wenn sie 90 s läuft, ihre
+Selbsttests besteht und eine Anfrage an Quad9 beantwortet bekommt. Stürzt sie vorher ab oder
+arbeitet sie 10 Minuten lang nicht richtig, startet der ESP von selbst wieder die alte. Das
+Upload-Werkzeug wartet darauf und meldet, ob sie übernommen oder zurückgerollt wurde.
 Im Monitor sollte nach ein paar Sekunden stehen: `WLAN verbunden, IP 192.168.178.253`
 und kurz danach `Fertig: ... Domains` (der erste Download dauert etwa 1–2 Minuten).
 

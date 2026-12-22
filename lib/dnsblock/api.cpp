@@ -1,5 +1,7 @@
 #include "api.h"
 
+#include <arpa/inet.h>
+
 #include <cstdio>
 #include <cstdlib>
 
@@ -49,9 +51,37 @@ std::string listJson(const std::vector<std::string>& v) {
 
 static std::string u64(uint64_t v) { return std::to_string((unsigned long long)v); }
 
+bool hostAllowed(const std::string& host, const std::string& ownName) {
+  std::string h = host;
+  if (h.empty()) return true;    // Werkzeuge ohne Host-Angabe (Browser schicken sie immer)
+  if (h[0] == '[') return true;  // IPv6-Adresse in Klammern
+  size_t colon = h.find(':');
+  if (colon != std::string::npos) h.resize(colon);
+  if (!h.empty() && h.back() == '.') h.pop_back();
+  auto lower = [](std::string s) {
+    for (char& c : s)
+      if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
+    return s;
+  };
+  h = lower(h);
+  in_addr a;
+  if (inet_pton(AF_INET, h.c_str(), &a) == 1) return true;
+  std::string own = lower(ownName);
+  for (const char* suffix : {"", ".local", ".fritz.box", ".lan", ".home", ".home.arpa"}) {
+    if (h == own + suffix) return true;
+  }
+  return false;
+}
+
 HttpResponse Api::handle(const HttpRequest& req, uint64_t nowMs) {
   const std::string& p = req.path;
   bool post = req.method == "POST";
+
+  auto hostIt = req.headers.find("host");
+  if (hostIt != req.headers.end() && !hostAllowed(hostIt->second, h_.hostName)) {
+    return err(403, "Unbekannter Host-Name – bitte über die IP-Adresse oder " + h_.hostName +
+                        ".local aufrufen");
+  }
 
   if (p == "/" || p == "/index.html") {
     if (post) return err(405, "Methode nicht erlaubt");

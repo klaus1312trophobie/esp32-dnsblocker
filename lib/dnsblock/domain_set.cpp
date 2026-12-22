@@ -58,6 +58,7 @@ void DomainSet::clear() {
   bigFree(d_);
   d_ = nullptr;
   n_ = cap_ = 0;
+  sortedN_ = 0;
   sorted_ = true;
   limitHit_ = false;
 }
@@ -105,6 +106,8 @@ void DomainSet::shrinkToFit() {
 }
 
 bool DomainSet::addKey(uint64_t key) {
+  // Schon aus einer früheren Liste da? Dann keinen Platz verschwenden.
+  if (sortedN_ && std::binary_search(d_, d_ + sortedN_, key)) return true;
   if (n_ == cap_ && !grow()) return false;
   if (n_ && sorted_ && d_[n_ - 1] >= key) sorted_ = false;
   d_[n_++] = key;
@@ -121,6 +124,7 @@ void DomainSet::finalize() {
     n_ = (size_t)(std::unique(d_, d_ + n_) - d_);
     sorted_ = true;
   }
+  sortedN_ = n_;
 }
 
 bool DomainSet::has(uint64_t key) const { return std::binary_search(d_, d_ + n_, key); }

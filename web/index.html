@@ -256,6 +256,8 @@ textarea:focus{border-color:var(--teal)}
 .upd{display:inline-flex;align-items:center;gap:8px;color:var(--muted);font-size:13px}
 .spin{width:14px;height:14px;border-radius:50%;border:2px solid var(--line-2);border-top-color:var(--teal);animation:spin .8s linear infinite;flex:none}
 @keyframes spin{to{transform:rotate(360deg)}}
+.presets{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
+.presets .sep{flex-basis:100%;font-size:12px;color:var(--faint);margin-top:4px}
 .srcres{display:grid;gap:6px;margin-top:14px}
 .srow{display:grid;grid-template-columns:20px minmax(0,1fr) auto;align-items:center;gap:4px 10px;padding:10px 12px;border-radius:12px;background:var(--inset);border:1px solid var(--line);font-size:13px;color:var(--teal)}
 .srow .dn{color:var(--fg)}
@@ -427,6 +429,7 @@ p.hint{margin:14px 0 0}
 
   <section class="card panel" id="p-src" role="tabpanel" hidden>
     <div class="card-h"><h2>Sperrlisten</h2><span class="hint">eine Adresse pro Zeile, höchstens 10</span></div>
+    <div class="presets" id="presets"></div>
     <textarea id="urls" spellcheck="false" aria-label="Adressen der Sperrlisten"></textarea>
     <div class="row"><button class="btn" id="save-urls" type="button">Speichern</button><button class="btn pri" id="upd" type="button">Jetzt neu laden</button><span class="upd" id="upd-msg"></span></div>
     <div class="srcres" id="srcres"></div>
@@ -513,7 +516,8 @@ function setPill(c,t){$("#pill").className="pill "+c;$("#pill-t").textContent=t}
 function render(){
   const s=st,y=s.system||{};
   let c="ok",pill="Geschützt",eb="Alles in Ordnung",hl="Dein Netzwerk ist geschützt",sl="Werbung und Tracker werden für alle Geräte im Heimnetz herausgefiltert.";
-  if(s.paused){c="pause";pill="Pausiert";eb="Pause";hl="Schutz pausiert";sl=s.pause_ms<0?"Bis du ihn wieder einschaltest, wird nichts blockiert.":"Er schaltet sich gleich von selbst wieder ein."}
+  if(y.safe_mode){c="err";pill="Sicherheitsmodus";eb="Achtung";hl="Nur Weiterleitung – nichts wird blockiert";sl="Nach wiederholten Abstürzen läuft nur das Nötigste, damit das Internet geht. Nach Strom aus/an wieder normal."}
+  else if(s.paused){c="pause";pill="Pausiert";eb="Pause";hl="Schutz pausiert";sl=s.pause_ms<0?"Bis du ihn wieder einschaltest, wird nichts blockiert.":"Er schaltet sich gleich von selbst wieder ein."}
   else if(!s.gravity){c="err";pill="Keine Sperrliste";eb="Achtung";hl="Noch keine Sperrliste geladen";sl=s.update&&s.update.running?"Die Liste wird gerade heruntergeladen …":"Unter „Sperrlisten“ kannst du sie neu laden."}
   else if(y.led&&y.led!=="off"){c=y.led==="upstream"?"warn":"err";pill="Achtung";eb="Problem erkannt";hl=LEDH[y.led]||"Es gibt ein Problem";sl=y.led_text||""}
   document.body.dataset.state=c;setPill(c,pill);
@@ -648,7 +652,23 @@ async function addTo(w,d){if(!d)return;try{const j=await api("/api/"+w,{action:"
 $$("form.add").forEach(f=>f.addEventListener("submit",ev=>{ev.preventDefault();const i=f.querySelector("input"),d=i.value.trim();if(d){addTo(f.dataset.w,d);i.value=""}}));
 
 /* Sperrlisten */
-async function loadSrc(){try{const j=await api("/api/sources");$("#urls").value=j.urls.join("\n")}catch(e){}renderUpd()}
+const HZ="https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/";
+const PRESETS=[["Grundliste (eine davon)"],
+  ["light","Light","am wenigsten Sperren",1],["multi","Normal","Mittelweg",1],["pro","Pro","empfohlen: Werbung, Tracker, Schadseiten",1],
+  ["Zusätzlich"],
+  ["tif.mini","Bedrohungen","Phishing, Malware, Betrug"],["doh","DNS-Umgehung","bekannte DoH-Server"],["fake","Fake-Shops","Betrugsseiten"],["popupads","Pop-ups","Pop-up-Werbung"],
+  ["Geräte-Tracker"],
+  ["native.winoffice","Microsoft",""],["native.amazon","Amazon",""],["native.samsung","Samsung",""],["native.apple","Apple",""],["native.xiaomi","Xiaomi",""],["native.lgwebos","LG-TV",""],["native.tiktok","TikTok",""]];
+const srcLines=()=>$("#urls").value.split("\n").map(x=>x.trim()).filter(Boolean);
+function renderPresets(){const box=$("#presets"),have=new Set(srcLines());box.textContent="";
+  for(const p of PRESETS){if(p.length===1){box.append(h("span",{class:"sep"},p[0]));continue}
+    const url=HZ+p[0]+".txt",on=have.has(url);
+    box.append(h("button",{type:"button",class:"chip"+(on?" on":""),title:p[2]||null,"aria-pressed":String(on),onclick:()=>{
+      let l=srcLines();
+      if(on)l=l.filter(x=>x!==url);else{if(p[3])l=l.filter(x=>!PRESETS.some(q=>q[3]&&x===HZ+q[0]+".txt"));l.push(url)}
+      $("#urls").value=l.join("\n");renderPresets()}},p[1]))}}
+$("#urls").addEventListener("input",renderPresets);
+async function loadSrc(){try{const j=await api("/api/sources");$("#urls").value=j.urls.join("\n")}catch(e){}renderPresets();renderUpd()}
 function renderUpd(){if(!st)return;const u=st.update||{},m=$("#upd-msg");m.textContent="";if(u.running)m.append(h("i",{class:"spin"}));
   m.append(h("span",{text:(u.message||"")+(!u.running&&u.last_ago_ms>=0?" · vor "+dur(u.last_ago_ms):"")}));$("#upd").disabled=!!u.running;
   const t=$("#srcres");t.textContent="";(u.sources||[]).forEach(x=>t.append(h("div",{class:"srow"+(x.error?" bad":"")},icon(x.error?"alert":"check"),
@@ -676,7 +696,11 @@ function renderSys(){const s=st,y=s.system||{},g=$("#sys");g.textContent="";
     tile(icon("send"),"Weitergeleitet",fmt(s.forwarded),fmt(s.errors)+" fehlerhaft · "+fmt(s.dropped)+" verworfen"),
     tile(icon("net"),"Netzwerk",y.ip||"–",y.wifi_drops?fmt(y.wifi_drops)+" WLAN-Abbrüche seit dem Start":"keine WLAN-Abbrüche"),
     tile(icon("globe"),"IPv6 für die FritzBox",y.ipv6_dns||"noch keine",y.ipv6_dns?(y.ipv6_active?"als DNSv6-Server eintragen":"IPv6-DNS läuft nicht"):"wartet auf die FritzBox (IPv6 im Heimnetz)"),
-    tile(icon("clock"),"Uhrzeit",y.time_set&&s.wall?new Date(s.wall*1000).toLocaleTimeString("de-DE",{hour:"2-digit",minute:"2-digit"})+" Uhr":"nicht gestellt",y.firmware?"Firmware vom "+y.firmware:""))}
+    tile(icon("clock"),"Uhrzeit",y.time_set&&s.wall?new Date(s.wall*1000).toLocaleTimeString("de-DE",{hour:"2-digit",minute:"2-digit"})+" Uhr":"nicht gestellt",""),
+    tile(icon("check"),"Firmware",y.firmware||"–",y.rolled_back?"Letztes Update war fehlerhaft – vorherige läuft":y.fw_confirmed===false?"wird noch geprüft":"bewährt"+(y.partition?" · "+y.partition:"")),
+    stackTile(tile,y.stack_free))}
+function stackTile(tile,sf){if(!sf)return null;const e=Object.entries(sf).sort((a,b)=>a[1]-b[1]);if(!e.length)return null;
+  return tile(icon("chip"),"Stack-Reserve",bytes(e[0][1]),"knappste Aufgabe: "+e[0][0])}
 $("#reset").addEventListener("click",async()=>{if(!confirm("Alle Zähler, den Verlauf und das Protokoll zurücksetzen?"))return;
   try{await api("/api/stats/reset",{});rate=[];prev=null;LS.loaded=false;toast("Statistik zurückgesetzt");await loadStatus();if(tab==="log")loadLog(true)}catch(e){toast(e.message,"err")}});
 

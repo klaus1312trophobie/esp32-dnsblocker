@@ -12,8 +12,30 @@ namespace dnsb {
 // ".invalid" ist per RFC 2606 reserviert und existiert garantiert nirgends.
 constexpr const char* kSelfTestName = "selftest.dnsblocker.invalid";
 
+// Schickt eine A-Anfrage an einen DNS-Server. true = Antwort mit Fehlercode 0 und Eintrag.
+bool dnsProbe(uint32_t ipNetworkOrder, uint16_t port, const char* name, int timeoutMs);
+
 // Schickt eine Testanfrage an den eigenen DNS-Server. true = richtige Antwort kam.
 bool dnsSelfTest(uint32_t ipNetworkOrder, uint16_t port, int timeoutMs);
+
+// ---- Neue Firmware erst nach Bewährung behalten (sonst stellt der Bootloader die alte her) ----
+enum class FirmwareVerdict : uint8_t { Wait, Confirm, Rollback };
+
+struct FirmwareCheck {
+  uint64_t uptimeMs = 0;
+  bool wifiConnected = false;
+  bool dnsStarted = false;          // DNS-Server konnte seine Ports öffnen
+  uint32_t selfTestsOk = 0;
+  uint32_t consecutiveFails = 0;
+  bool forwardingOk = false;        // eine echte Anfrage kam über den Upstream zurück
+  bool updateRunning = false;       // Listen-Update läuft noch (erst danach bestätigen)
+};
+FirmwareVerdict checkFirmware(const FirmwareCheck& c);
+
+// ---- Abstürze in Folge: ab 3 startet der ESP im Sicherheitsmodus (nur weiterleiten) ----
+enum class BootKind : uint8_t { PowerOn, Crash, HealthRestart, Other };
+uint32_t nextCrashStreak(uint32_t previous, bool rtcValid, BootKind kind);
+constexpr uint32_t kSafeModeCrashes = 3;
 
 enum class RestartReason : uint8_t {
   None = 0,

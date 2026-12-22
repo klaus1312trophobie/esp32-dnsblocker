@@ -25,7 +25,12 @@ struct HttpResponse {
   std::string body;
 };
 
+// Darf ein Aufruf mit diesem Host-Header an die Weboberfläche? Erlaubt sind IP-Adressen und
+// der eigene Name (auch .local, .fritz.box …) – keine fremden Namen (DNS-Rebinding).
+bool hostAllowed(const std::string& host, const std::string& ownName);
+
 struct ApiHooks {
+  std::string hostName = "dnsblocker";
   std::function<std::string()> systemJson;   // {"ip":..., "rssi":..., ...}
   std::function<std::string()> updateJson;   // Updater::statusJson()
   std::function<std::string()> upstream;     // aktueller Upstream-DNS

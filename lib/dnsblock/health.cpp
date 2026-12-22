@@ -11,19 +11,20 @@
 
 namespace dnsb {
 
-bool dnsSelfTest(uint32_t ip, uint16_t port, int timeoutMs) {
-  // Anfrage von Hand bauen: Header + Name + Typ A + Klasse IN
-  uint8_t q[64];
+// Baut eine A-Anfrage, schickt sie ab und prüft die Antwort (ID, kein Fehler, mind. 1 Eintrag).
+bool dnsProbe(uint32_t ip, uint16_t port, const char* name, int timeoutMs) {
+  uint8_t q[280];
   uint16_t id = (uint16_t)(randomU32() & 0xFFFF);
   std::memset(q, 0, sizeof(q));
   wr16(q, id);
   wr16(q + 2, kFlagRD);
   wr16(q + 4, 1);
   size_t off = kHeaderLen;
-  const char* n = kSelfTestName;
+  const char* n = name;
   while (*n) {
     const char* dot = std::strchr(n, '.');
     size_t l = dot ? (size_t)(dot - n) : std::strlen(n);
+    if (l == 0 || l > 63 || off + l + 6 > sizeof(q)) return false;
     q[off++] = (uint8_t)l;
     std::memcpy(q + off, n, l);
     off += l;
@@ -52,13 +53,36 @@ bool dnsSelfTest(uint32_t ip, uint16_t port, int timeoutMs) {
     while (!ok && monoMs() < end) {
       ssize_t got = recv(fd, r, sizeof(r), 0);
       if (got <= 0) break;  // Zeitüberschreitung
-      if ((size_t)got < off + 16 || rd16(r) != id) continue;
+      if ((size_t)got < off || rd16(r) != id) continue;
       uint16_t fl = rd16(r + 2);
-      ok = (fl & kFlagQR) && (fl & 0xF) == kRcodeNoError && rd16(r + 6) == 1;
+      ok = (fl & kFlagQR) && (fl & 0xF) == kRcodeNoError && rd16(r + 6) >= 1;
+      break;
     }
   }
   close(fd);
   return ok;
+}
+
+bool dnsSelfTest(uint32_t ip, uint16_t port, int timeoutMs) {
+  return dnsProbe(ip, port, kSelfTestName, timeoutMs);
+}
+
+FirmwareVerdict checkFirmware(const FirmwareCheck& c) {
+  if (!c.dnsStarted && c.uptimeMs >= 30000) return FirmwareVerdict::Rollback;
+  if (c.uptimeMs >= 90000 && c.selfTestsOk >= 3 && c.consecutiveFails == 0 && c.forwardingOk &&
+      !c.updateRunning)
+    return FirmwareVerdict::Confirm;
+  // Nach 10 Min immer noch nicht gesund, obwohl das WLAN steht (15 Min, falls noch ein
+  // Listen-Update läuft): zurück zur alten Firmware. Ohne WLAN abwarten – dort greift die
+  // Selbstüberwachung mit einem Neustart, und dabei stellt der Bootloader die alte her.
+  uint64_t limit = c.updateRunning ? 15ULL * 60000 : 10ULL * 60000;
+  if (c.wifiConnected && c.uptimeMs >= limit) return FirmwareVerdict::Rollback;
+  return FirmwareVerdict::Wait;
+}
+
+uint32_t nextCrashStreak(uint32_t previous, bool rtcValid, BootKind kind) {
+  if (!rtcValid || kind == BootKind::PowerOn || kind == BootKind::Other) return 0;
+  return previous < 1000 ? previous + 1 : previous;
 }
 
 const char* restartReasonText(RestartReason r) {

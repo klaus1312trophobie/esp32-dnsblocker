@@ -6,6 +6,7 @@
 #include <HTTPClient.h>
 #include <LittleFS.h>
 #include <WebServer.h>
+#include <detail/RequestHandler.h>
 #include <uri/UriGlob.h>
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
@@ -13,6 +14,7 @@
 #include <esp_task_wdt.h>
 #include <esp_wifi.h>
 #include <esp_netif.h>
+#include <esp_ota_ops.h>
 #include <arpa/inet.h>
 
 #include <atomic>
@@ -61,6 +63,17 @@ static std::vector<std::string> gSources;
 static bool gFsOk = false;
 static HealthMonitor gHealth;
 static std::atomic<uint8_t> gLedState{0};
+static std::atomic<bool> gFwPending{false};  // neue Firmware, noch nicht bestätigt
+static bool gRolledBack = false;             // letzte Firmware war fehlerhaft, alte läuft wieder
+static bool gDnsOpen = false;
+static bool gSafeMode = false;               // nach wiederholten Abstürzen: nur weiterleiten
+static uint64_t gUpdateHoldUntil = 0;        // nach Absturz beim Listen-Update erst mal warten
+static TaskHandle_t gTaskUdp, gTaskTcp, gTaskHealth, gTaskLed, gTaskUpdate;
+
+// Arduino würde eine neue Firmware sofort beim Start als gut bestätigen. Wir tun das erst,
+// wenn sie sich bewährt hat (siehe healthTask). Stürzt sie vorher ab oder startet neu,
+// bootet der Bootloader automatisch wieder die vorherige Firmware.
+extern "C" bool verifyRollbackLater() { return true; }
 
 #ifndef STATUS_LED_MODE  // ältere config.h ohne LED-Einstellungen
 #define STATUS_LED_MODE 1
@@ -74,6 +87,9 @@ static const uint32_t kRtcMagic = 0xD45B10C7;
 RTC_NOINIT_ATTR static uint32_t gRtcMagic;
 RTC_NOINIT_ATTR static uint32_t gRtcReason;
 RTC_NOINIT_ATTR static uint32_t gRtcRestarts;
+RTC_NOINIT_ATTR static uint32_t gRtcCrashStreak;   // Abstürze in Folge
+RTC_NOINIT_ATTR static uint32_t gRtcUpdateMarker;  // gesetzt, solange ein Listen-Update läuft
+static const uint32_t kUpdateMarker = 0x55AA7E11;
 static RestartReason gLastRestartReason = RestartReason::None;
 
 // ---------------------------------------------------------------- Dateien
@@ -100,8 +116,12 @@ static bool writeLines(const std::string& path, const std::vector<std::string>& 
   for (auto& l : lines) ok = ok && std::fprintf(f, "%s\n", l.c_str()) > 0;
   ok = (std::fclose(f) == 0) && ok;
   if (ok) {
-    std::remove(path.c_str());
+    // LittleFS ersetzt beim Umbenennen in einem Schritt – bei Stromausfall bleibt eine Version.
     ok = std::rename(tmp.c_str(), path.c_str()) == 0;
+    if (!ok) {
+      std::remove(path.c_str());
+      ok = std::rename(tmp.c_str(), path.c_str()) == 0;
+    }
   }
   return ok;
 }
@@ -216,6 +236,39 @@ static void tcpTask(void*) {
   vTaskDelete(nullptr);
 }
 
+// Neue Firmware: Selbsttests plus eine echte weitergeleitete Anfrage. Erst dann behalten.
+static void judgeFirmware(uint64_t now, bool wifi) {
+  static bool forwardingOk = false;
+  static uint64_t nextProbe = 0;
+  if (!forwardingOk && wifi && gDnsOpen && now >= nextProbe) {
+    forwardingOk = dnsProbe((uint32_t)WiFi.localIP(), 53, "example.com", 2000);
+    nextProbe = monoMs() + 10000;
+  }
+  FirmwareCheck c;
+  c.uptimeMs = monoMs();
+  c.wifiConnected = wifi;
+  c.dnsStarted = gDnsOpen;
+  c.selfTestsOk = gHealth.selfTestsOk();
+  c.consecutiveFails = gHealth.consecutiveFailures();
+  c.forwardingOk = forwardingOk;
+  c.updateRunning = gUpdater && gUpdater->running();
+  switch (checkFirmware(c)) {
+    case FirmwareVerdict::Wait: break;
+    case FirmwareVerdict::Confirm:
+      if (esp_ota_mark_app_valid_cancel_rollback() == ESP_OK) {
+        gFwPending = false;
+        DNSB_LOG("Neue Firmware hat sich bewährt und bleibt");
+      }
+      break;
+    case FirmwareVerdict::Rollback:
+      DNSB_LOG("Neue Firmware arbeitet nicht richtig – starte wieder die vorherige");
+      delay(300);
+      esp_ota_mark_app_invalid_rollback_and_reboot();
+      gFwPending = false;  // nur falls es keine vorherige gibt
+      break;
+  }
+}
+
 // Selbstüberwachung: prüft jede Sekunde, alle 30 s ein echter DNS-Selbsttest.
 static void healthTask(void*) {
   for (;;) {
@@ -228,6 +281,7 @@ static void healthTask(void*) {
       st = dnsSelfTest(ip, 53, 2000) ? 1 : 0;
       if (!st) DNSB_LOG("Selbsttest fehlgeschlagen");
     }
+    if (gFwPending) judgeFirmware(now, wifi);
     RestartReason r = gHealth.tick(monoMs(), wifi, st, gDns ? gDns->udpBeats() : 0,
                                    (uint32_t)ESP.getFreeHeap());
     if (r != RestartReason::None) {
@@ -245,20 +299,13 @@ static void healthTask(void*) {
 static void ledTask(void*) {
   Rgb last{1, 1, 1};  // erzwingt das erste Schreiben (= LED aus)
   uint64_t wifiDownSince = 0;
-  uint64_t timeouts[12] = {0};  // Zählerstände der letzten 60 s (alle 5 s)
-  uint32_t slot = 0;
-  uint64_t lastSlot = 0;
+  MinuteWindow timeouts, forwarded;
   for (;;) {
     uint64_t now = monoMs();
     bool wifi = WiFi.status() == WL_CONNECTED;
     if (wifi) wifiDownSince = 0;
     else if (!wifiDownSince) wifiDownSince = now;
-    uint64_t t = gStats ? gStats->counters().upstreamTimeouts : 0;
-    if (now - lastSlot >= 5000) {
-      lastSlot = now;
-      timeouts[slot++ % 12] = t;
-    }
-    uint64_t oldest = slot >= 12 ? timeouts[slot % 12] : timeouts[0];
+    Counters cnt = gStats ? gStats->counters() : Counters();
 
     LedInputs in;
     in.uptimeMs = now;
@@ -267,7 +314,8 @@ static void ledTask(void*) {
     in.selfTestConsecutiveFails = gHealth.consecutiveFailures();
     in.gravitySize = gFilter.gravitySize();
     in.updateRunning = gUpdater && gUpdater->running();
-    in.upstreamTimeoutsLastMinute = t - oldest;
+    in.upstreamTimeoutsLastMinute = timeouts.update(now, cnt.upstreamTimeouts);
+    in.forwardedLastMinute = forwarded.update(now, cnt.forwarded);
     LedState st = ledState(in);
     gLedState = (uint8_t)st;
     Rgb c = STATUS_LED_MODE ? ledColor(st, now, STATUS_LED_BRIGHTNESS) : Rgb{};
@@ -309,6 +357,7 @@ static void updateTask(void*) {
     vTaskDelay(pdMS_TO_TICKS(2000));
     if (WiFi.status() != WL_CONNECTED) continue;
     bool requested = gUpdateRequested.exchange(false);
+    if (!requested && monoMs() < gUpdateHoldUntil) continue;  // letztes Update endete im Absturz
     if (!requested) {
       uint64_t sinceAttempt = lastAttempt ? monoMs() - lastAttempt : UINT64_MAX;
       if (gFilter.gravitySize() == 0) {
@@ -328,9 +377,14 @@ static void updateTask(void*) {
     for (int i = 0; i < 30 && !wallTime(); i++) vTaskDelay(pdMS_TO_TICKS(1000));
     lastAttempt = monoMs();
     DNSB_LOG("Starte Listen-Update (freier PSRAM: %u KB)", (unsigned)(ESP.getFreePsram() / 1024));
-    if (gUpdater->runOnce(getSources()) && wallTime()) {
+    // Seit 3 Tagen kein Erfolg: dann auch übernehmen, wenn eine einzelne Liste ausfällt.
+    int64_t saved = savedUpdateTime();
+    bool stale = wallTime() && saved && wallTime() - saved > 72 * 3600;
+    gRtcUpdateMarker = kUpdateMarker;
+    if (gUpdater->runOnce(getSources(), stale) && wallTime()) {
       writeLines(kUpdatedFile, {std::to_string((long long)wallTime())});
     }
+    gRtcUpdateMarker = 0;
     DNSB_LOG("Update fertig (freier PSRAM: %u KB, freier RAM: %u KB)",
              (unsigned)(ESP.getFreePsram() / 1024), (unsigned)(ESP.getFreeHeap() / 1024));
   }
@@ -402,8 +456,35 @@ static std::string systemJson() {
   num("psram_total", ESP.getPsramSize());
   flag("fs_ok", gFsOk);
   if (gFsOk) {
-    num("fs_used", (long long)LittleFS.usedBytes());
+    // Belegung nur jede Minute neu ermitteln: das Durchsuchen liest viel aus dem Flash.
+    static long long fsUsed = 0;
+    static uint64_t fsAt = 0;
+    if (!fsAt || monoMs() - fsAt > 60000) {
+      fsUsed = (long long)LittleFS.usedBytes();
+      fsAt = monoMs();
+    }
+    num("fs_used", fsUsed);
     num("fs_total", (long long)LittleFS.totalBytes());
+  }
+  const esp_partition_t* run = esp_ota_get_running_partition();
+  str("partition", run ? run->label : "?");
+  flag("fw_confirmed", !gFwPending.load());
+  flag("rolled_back", gRolledBack);
+  flag("safe_mode", gSafeMode);
+  {
+    // Kleinster je freier Stack-Rest pro Aufgabe (Byte): Frühwarnung vor Überläufen
+    std::string st = "{";
+    auto add = [&](const char* name, TaskHandle_t h) {
+      if (st.size() > 1) st += ',';
+      st += jsonStr(name) + ":" + std::to_string((unsigned)uxTaskGetStackHighWaterMark(h));
+    };
+    if (gTaskUdp) add("dns", gTaskUdp);
+    if (gTaskTcp) add("tcp", gTaskTcp);
+    if (gTaskHealth) add("pruefung", gTaskHealth);
+    if (gTaskLed) add("led", gTaskLed);
+    if (gTaskUpdate) add("listen", gTaskUpdate);
+    add("web", nullptr);
+    o += ",\"stack_free\":" + st + "}";
   }
   num("pending", gDns ? (long long)gDns->pendingCount() : 0);
   str("reset", resetText());
@@ -423,9 +504,10 @@ static std::string systemJson() {
 }
 
 // ---- Firmware-Update übers WLAN (HTTP-Upload, nur mit Passwort) ----
-static bool gOtaAuthOk = false;
-static bool gOtaFailed = false;
-static String gOtaError;
+static bool gOtaWriting = false;   // Daten werden gerade in die andere Partition geschrieben
+static bool gOtaComplete = false;  // in dieser Anfrage vollständig geschrieben und geprüft
+static int gOtaCode = 400;
+static String gOtaError = "keine Datei erhalten";
 
 static bool otaPasswordOk() {
 #ifdef OTA_PASSWORD
@@ -442,47 +524,73 @@ static bool otaPasswordOk() {
 #endif
 }
 
-static void otaUploadChunk() {
-  HTTPUpload& up = gWeb.upload();
+static void otaFail(int code, const char* why) {
+  gOtaCode = code;
+  gOtaError = why;
+  gOtaComplete = false;
+  if (gOtaWriting) Update.abort();
+  gOtaWriting = false;
+}
+
+static void otaUploadChunk(HTTPUpload& up) {
   if (up.status == UPLOAD_FILE_START) {
-    gOtaAuthOk = otaPasswordOk();
-    gOtaFailed = !gOtaAuthOk;
-    gOtaError = gOtaAuthOk ? "" : "falsches Passwort";
-    if (gOtaAuthOk && !Update.begin(UPDATE_SIZE_UNKNOWN)) {
-      gOtaFailed = true;
-      gOtaError = Update.errorString();
+    if (gOtaWriting) Update.abort();
+    gOtaWriting = gOtaComplete = false;
+    if (!otaPasswordOk()) otaFail(403, "falsches Passwort");
+    else if (gFwPending) otaFail(409, "Die laufende Firmware wird noch geprüft, bitte in 2 Minuten erneut");
+    else if (!Update.begin(UPDATE_SIZE_UNKNOWN)) otaFail(500, Update.errorString());
+    else {
+      gOtaWriting = true;
+      DNSB_LOG("WLAN-Update startet – DNS läuft bis zum Neustart weiter");
     }
-    if (gOtaAuthOk) DNSB_LOG("WLAN-Update startet – DNS läuft bis zum Neustart weiter");
   } else if (up.status == UPLOAD_FILE_WRITE) {
-    if (!gOtaFailed && Update.write(up.buf, up.currentSize) != up.currentSize) {
-      gOtaFailed = true;
-      gOtaError = Update.errorString();
-    }
+    if (gOtaWriting && Update.write(up.buf, up.currentSize) != up.currentSize) otaFail(500, Update.errorString());
   } else if (up.status == UPLOAD_FILE_END) {
-    if (!gOtaFailed && !Update.end(true)) {  // prüft die Firmware, bevor sie aktiviert wird
-      gOtaFailed = true;
-      gOtaError = Update.errorString();
+    if (!gOtaWriting) return;
+    if (Update.end(true)) {  // prüft die Firmware, bevor sie aktiviert wird
+      gOtaComplete = true;
+      gOtaWriting = false;
+    } else {
+      otaFail(500, Update.errorString());
     }
   } else if (up.status == UPLOAD_FILE_ABORTED) {
-    if (gOtaAuthOk) Update.abort();
-    gOtaFailed = true;
-    gOtaError = "Upload abgebrochen";
+    otaFail(400, "Upload abgebrochen");
   }
 }
 
 static void otaUploadDone() {
+  bool ok = gOtaComplete;
+  int code = gOtaCode;
+  String why = gOtaError;
+  gOtaComplete = false;
+  gOtaCode = 400;
+  gOtaError = "keine Datei erhalten";
   gWeb.sendHeader("Cache-Control", "no-store");
-  if (gOtaFailed || !gOtaAuthOk) {
-    DNSB_LOG("WLAN-Update abgelehnt: %s", gOtaError.c_str());
-    gWeb.send(gOtaAuthOk ? 500 : 403, "application/json",
-              String("{\"ok\":false,\"error\":\"") + gOtaError + "\"}");
+  if (!ok) {
+    DNSB_LOG("WLAN-Update abgelehnt: %s", why.c_str());
+    gWeb.send(code, "application/json", String("{\"ok\":false,\"error\":\"") + why + "\"}");
     return;
   }
-  DNSB_LOG("WLAN-Update erfolgreich geprüft, starte neu");
+  DNSB_LOG("WLAN-Update erfolgreich geschrieben, starte neu");
   gWeb.send(200, "application/json", "{\"ok\":true}");
   delay(500);
   ESP.restart();
 }
+
+// Nur echte Datei-Uploads (multipart) dürfen zum Update-Code. Der Standard-Handler des
+// Webservers ruft ihn auch bei anderen POSTs auf und greift dann auf ein Upload-Objekt zu,
+// das es nicht gibt – damit ließ sich der ESP ohne Passwort zum Absturz bringen.
+class OtaHandler : public RequestHandler {
+ public:
+  bool canHandle(HTTPMethod method, String uri) override { return method == HTTP_POST && uri == "/api/firmware"; }
+  bool canUpload(String uri) override { return uri == "/api/firmware"; }
+  bool handle(WebServer&, HTTPMethod method, String uri) override {
+    if (!canHandle(method, uri)) return false;
+    otaUploadDone();
+    return true;
+  }
+  void upload(WebServer&, String, HTTPUpload& up) override { otaUploadChunk(up); }
+};
 
 #ifdef DNSB_TEST_HOOKS
 #include <lwip/etharp.h>
@@ -549,6 +657,7 @@ static void handleWeb() {
     req.params[gWeb.argName(i).c_str()] = gWeb.arg(i).c_str();
   }
   if (gWeb.hasHeader("X-DNSB")) req.headers["x-dnsb"] = gWeb.header("X-DNSB").c_str();
+  if (gWeb.hostHeader().length()) req.headers["host"] = gWeb.hostHeader().c_str();
 #ifdef DNSB_TEST_HOOKS
   HttpResponse r = req.path.rfind("/api/debug/", 0) == 0 ? handleDebug(req) : gApi->handle(req, monoMs());
 #else
@@ -584,20 +693,43 @@ void setup() {
   neopixelWrite(STATUS_LED_PIN, 0, 0, 0);  // LED sofort aus (kann noch an sein von früher)
 
   esp_reset_reason_t rr = esp_reset_reason();
-  if (gRtcMagic != kRtcMagic || rr == ESP_RST_POWERON || rr == ESP_RST_BROWNOUT) {
+  const bool rtcValid = gRtcMagic == kRtcMagic && rr != ESP_RST_POWERON && rr != ESP_RST_BROWNOUT;
+  const bool crashed = rr == ESP_RST_PANIC || rr == ESP_RST_INT_WDT || rr == ESP_RST_TASK_WDT || rr == ESP_RST_WDT;
+  if (!rtcValid) {
     gRtcMagic = kRtcMagic;  // nach Stromausfall ist RTC-Speicher zufällig: neu anfangen
     gRtcReason = 0;
     gRtcRestarts = 0;
+    gRtcCrashStreak = 0;
+    gRtcUpdateMarker = 0;
   } else {
     if (rr == ESP_RST_SW && gRtcReason <= (uint32_t)RestartReason::LowMemory)
       gLastRestartReason = (RestartReason)gRtcReason;
     // Absturz und Watchdog zählen als unerwartet (Selbstüberwachung zählt schon selbst).
     // Flashen, Reset-Taste und gewollte Neustarts zählen nicht.
-    if (rr == ESP_RST_PANIC || rr == ESP_RST_INT_WDT || rr == ESP_RST_TASK_WDT || rr == ESP_RST_WDT)
-      gRtcRestarts++;
+    if (crashed) gRtcRestarts++;
     gRtcReason = 0;
   }
   DNSB_LOG("Grund für den Start: %s", resetText().c_str());
+
+  BootKind kind = !rtcValid ? BootKind::PowerOn
+                  : crashed ? BootKind::Crash
+                  : (gLastRestartReason == RestartReason::SelfTestFailed || gLastRestartReason == RestartReason::UdpLoopStalled ||
+                     gLastRestartReason == RestartReason::LowMemory)
+                      ? BootKind::HealthRestart
+                      : BootKind::Other;
+  gRtcCrashStreak = nextCrashStreak(gRtcCrashStreak, rtcValid, kind);
+  gSafeMode = gRtcCrashStreak >= kSafeModeCrashes;
+  if (gSafeMode) DNSB_LOG("SICHERHEITSMODUS nach %u Abstürzen: nur weiterleiten, keine Sperrliste", (unsigned)gRtcCrashStreak);
+  if (crashed && rtcValid && gRtcUpdateMarker == kUpdateMarker) gUpdateHoldUntil = monoMs() + 3600000ULL;
+  gRtcUpdateMarker = 0;
+
+  const esp_partition_t* run = esp_ota_get_running_partition();
+  esp_ota_img_states_t otaState;
+  if (run && esp_ota_get_state_partition(run, &otaState) == ESP_OK && otaState == ESP_OTA_IMG_PENDING_VERIFY) {
+    gFwPending = true;
+    DNSB_LOG("Neue Firmware: wird erst nach bestandenen Prüfungen übernommen");
+  }
+  gRolledBack = esp_ota_get_last_invalid_partition() != nullptr;
 
   gFsOk = LittleFS.begin(true, kFsBase);
   if (!gFsOk) DNSB_LOG("FEHLER: Dateisystem konnte nicht eingebunden werden");
@@ -611,7 +743,7 @@ void setup() {
   auto src = readLines(kSourcesFile);
   if (src.empty()) src = splitLines(DEFAULT_BLOCKLISTS);
   gSources = src;
-  gUpdater->loadSaved();
+  if (!gSafeMode) gUpdater->loadSaved();
 
   // WLAN mit fester Adresse. Der ESP selbst fragt direkt Quad9 & Co. (nicht die
   // FritzBox), sonst würde er sich über die FritzBox im Kreis selbst fragen.
@@ -650,18 +782,19 @@ void setup() {
   if (parseHostPort(UPSTREAM_DNS_1, 53, up)) cfg.upstreams.push_back(up);
   if (parseHostPort(UPSTREAM_DNS_2, 53, up)) cfg.upstreams.push_back(up);
   gDns = new DnsServer(gFilter, *gStats, cfg);
-  if (gDns->open()) {
-    xTaskCreatePinnedToCore(udpTask, "dns_udp", 12288, nullptr, 3, nullptr, 1);
-    xTaskCreatePinnedToCore(tcpTask, "dns_tcp", 12288, nullptr, 2, nullptr, 1);
+  gDnsOpen = gDns->open();
+  if (gDnsOpen) {
+    xTaskCreatePinnedToCore(udpTask, "dns_udp", 12288, nullptr, 3, &gTaskUdp, 1);
+    xTaskCreatePinnedToCore(tcpTask, "dns_tcp", 12288, nullptr, 2, &gTaskTcp, 1);
   } else {
     DNSB_LOG("FEHLER: DNS-Server konnte nicht starten");
   }
-  xTaskCreatePinnedToCore(healthTask, "health", 4096, nullptr, 2, nullptr, 0);
-  xTaskCreatePinnedToCore(ledTask, "led", 3072, nullptr, 1, nullptr, 0);
+  xTaskCreatePinnedToCore(healthTask, "health", 6144, nullptr, 2, &gTaskHealth, 0);
+  xTaskCreatePinnedToCore(ledTask, "led", 4096, nullptr, 1, &gTaskLed, 0);
   // Kern 1: dort überwacht der Watchdog den Leerlauf nicht. Auf Kern 0 würde das
   // Sortieren von 300.000 Einträgen (1–3 s) neben dem WLAN einen Neustart riskieren.
   // DNS (Priorität 3/2) hat Vorrang, die Weboberfläche (loop, Prio 1) teilt sich die Zeit.
-  xTaskCreatePinnedToCore(updateTask, "lists", 16384, nullptr, 1, nullptr, 1);
+  if (!gSafeMode) xTaskCreatePinnedToCore(updateTask, "lists", 16384, nullptr, 1, &gTaskUpdate, 1);
 
   // Weboberfläche
   ApiHooks hooks;
@@ -671,6 +804,7 @@ void setup() {
   hooks.triggerUpdate = [] { gUpdateRequested = true; };
   hooks.getSources = getSources;
   hooks.setSources = setSources;
+  hooks.hostName = HOSTNAME;
   hooks.userListChanged = [](UserList which) {
     if (!gFsOk) return;
     writeLines(which == UserList::Allow ? kAllowFile : kDenyFile, gFilter.userList(which));
@@ -678,7 +812,7 @@ void setup() {
   gApi = new Api(gFilter, *gStats, hooks);
   const char* headers[] = {"X-DNSB", "X-OTA-Password"};
   gWeb.collectHeaders(headers, 2);
-  gWeb.on("/api/firmware", HTTP_POST, otaUploadDone, otaUploadChunk);  // vor den anderen Regeln
+  gWeb.addHandler(new OtaHandler());  // vor den anderen Regeln
   // Alle Adressen gehen an die API (die kennt auch "nicht gefunden").
   // Feste Einträge, damit der Webserver nicht bei jedem Aufruf eine Fehlermeldung loggt.
   gWeb.on("/", HTTP_ANY, handleWeb);
@@ -696,6 +830,7 @@ void setup() {
 
 void loop() {
   gWeb.handleClient();
+  if (gRtcCrashStreak && monoMs() > 10 * 60000) gRtcCrashStreak = 0;  // 10 Min stabil
 
   // WLAN überwachen: nach 20 s ohne Verbindung aktiv neu verbinden
   static uint32_t lostSince = 0;

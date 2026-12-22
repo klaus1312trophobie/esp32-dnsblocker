@@ -13,6 +13,19 @@ enum class LedState : uint8_t {
   UpstreamTrouble,  // lila blinkend
 };
 
+// Zuwachs eines Zählers in etwa den letzten 60 s (12 Stützpunkte im 5-Sekunden-Abstand).
+// Wird der Zähler zurückgesetzt, beginnt das Fenster neu (statt riesig überzulaufen).
+class MinuteWindow {
+ public:
+  uint64_t update(uint64_t nowMs, uint64_t value);
+
+ private:
+  uint64_t samples_[12] = {0};
+  uint32_t n_ = 0;
+  uint64_t lastSlotMs_ = 0;
+  uint64_t lastValue_ = 0;
+};
+
 struct LedInputs {
   uint64_t uptimeMs = 0;
   bool wifiConnected = true;
@@ -21,6 +34,7 @@ struct LedInputs {
   uint64_t gravitySize = 0;
   bool updateRunning = false;
   uint64_t upstreamTimeoutsLastMinute = 0;
+  uint64_t forwardedLastMinute = 0;
 };
 
 struct Rgb {

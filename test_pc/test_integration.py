@@ -579,6 +579,29 @@ check(fwd(r), "halbe TCP-Anfrage legt den Server nicht lahm")
 print(f"  (nächste TCP-Anfrage nach {time.time() - t1:.1f} s beantwortet)")
 s.close()
 
+# --- Sehr langsamer TCP-Client ---
+section("Langsamer TCP-Client (Byte für Byte)")
+slow = socket.create_connection(("127.0.0.1", DNS_PORT), timeout=5)
+slow.sendall(struct.pack("!H", 200))
+stop_slow = threading.Event()
+
+
+def drip():
+    while not stop_slow.wait(1.0):
+        try:
+            slow.sendall(b"x")
+        except OSError:
+            return
+
+
+threading.Thread(target=drip, daemon=True).start()
+time.sleep(0.5)
+t1 = time.time()
+r = q_tcp("after-slowloris.example.com", timeout=16)
+stop_slow.set()
+slow.close()
+check(fwd(r), f"andere TCP-Anfrage wird trotzdem beantwortet ({time.time() - t1:.1f} s)")
+
 # --- Kaputte Pakete ---
 section("Kaputte und ungewöhnliche Pakete")
 base = dns.message.make_query("example.com", "A").to_wire()
@@ -732,6 +755,19 @@ http("POST", "/api/resume", {})
 check(addrs(q_udp("ads.example.com")) == ["0.0.0.0"], "Web-Fortsetzen wirkt")
 code, body = http("POST", "/api/sources", {"urls": "file://" + list2})
 check(code == 400, "nur http(s)-Adressen erlaubt")
+def with_host(host):
+    req = urllib.request.Request(f"http://127.0.0.1:{HTTP_PORT}/api/status", headers={"Host": host})
+    try:
+        with urllib.request.urlopen(req, timeout=5) as r:
+            return r.status
+    except urllib.error.HTTPError as e:
+        return e.code
+for h in ("127.0.0.1", "192.168.178.253", "dnsblocker", "DNSBlocker.local:80", "dnsblocker.fritz.box",
+          "[fd00:1234:5678::1]"):
+    check(with_host(h) == 200, f"Aufruf über {h} erlaubt")
+for h in ("evil.example", "dnsblocker.evil.example", "dnsblockerx.local", "192.168.178.253.evil.example"):
+    check(with_host(h) == 403, f"fremder Host-Name {h} abgelehnt (DNS-Rebinding)")
+
 code, body = http("GET", "/api/nichtda")
 check(code == 404, "unbekannte Adresse -> 404")
 
@@ -783,6 +819,26 @@ time.sleep(0.3)
 asan = [l for l in srv.err if "Sanitizer" in l or "ERROR" in l or "runtime error" in l]
 check(rc == 0, f"sauber beendet (Code {rc})")
 check(not asan, "keine Speicherfehler/Race-Conditions:\n" + "".join(srv.err[:40]))
+
+# --- Kein Zurückspringen zum toten Server ---
+section("Serverwechsel ohne Zurückspringen")
+up_c, up_d = FakeUpstream("7.7.7.7"), FakeUpstream("8.8.4.4")
+FPORT = free_port()
+srv3 = Server(["--port", str(FPORT), "--upstream", f"127.0.0.1:{up_c.port}",
+               "--upstream", f"127.0.0.1:{up_d.port}", "--timeout", "800",
+               "--save", os.path.join(tmp, "g3.bin")])
+up_c.dead = True
+s3 = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+for i in range(14):   # gestaffelt: die Einträge laufen nacheinander ab, nicht alle zugleich
+    s3.sendto(dns.message.make_query(f"stale{i}.example.com", "A").to_wire(), ("127.0.0.1", FPORT))
+    time.sleep(0.06)
+s3.close()
+time.sleep(2.0)
+st3 = srv3.stats()
+check(int(st3["failovers"]) == 1, f"genau ein Wechsel (waren {st3['failovers']})")
+check(int(st3["upstream"].rsplit(":", 1)[1]) == up_d.port, "bleibt beim funktionierenden Server")
+srv3.quit()
+up_c.stop = up_d.stop = True
 
 # --- Selbstüberwachung ---
 section("Selbstüberwachung (zweiter Server mit Überwachung)")
