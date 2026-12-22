@@ -81,6 +81,11 @@ void Stats::addFailover() {
   c_.upstreamFailovers++;
 }
 
+void Stats::addRetry() {
+  std::lock_guard<std::mutex> lock(m_);
+  c_.upstreamRetries++;
+}
+
 void Stats::addDroppedFull() {
   std::lock_guard<std::mutex> lock(m_);
   c_.droppedFull++;

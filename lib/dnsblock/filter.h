@@ -26,6 +26,7 @@ enum class UserList { Allow, Deny };
 class Filter {
  public:
   Verdict check(const char* name, size_t n, uint64_t nowMs) const;
+  bool isAllowed(const char* name, size_t n) const;  // steht auf der eigenen Ausnahmeliste?
 
   void setGravity(std::shared_ptr<DomainSet> g);
   std::shared_ptr<DomainSet> gravity() const;

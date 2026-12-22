@@ -71,6 +71,7 @@ class FakeUpstream:
         self.ip = ip
         self.port = free_port()
         self.dead = False
+        self.drop_prefix = None   # Namen mit diesem Anfang nie beantworten (nur dieser Server)
         self.count = 0
         self.held = []
         self.lock = threading.Lock()
@@ -130,6 +131,8 @@ class FakeUpstream:
             try:
                 name = dns.message.from_wire(data).question[0].name.to_text().lower()
             except Exception:
+                continue
+            if self.drop_prefix and name.startswith(self.drop_prefix):
                 continue
             if name.startswith("hold."):
                 with self.lock:
@@ -469,6 +472,62 @@ if holder is up_b:
     time.sleep(1.0)
     up_b.dead = False
 check(fwd(q_udp("reset.example.com")), "wieder bei Upstream A")
+
+# --- Signal-Domains (Firefox-DoH, iCloud Private Relay) ---
+section("Signal-Domains")
+for n in ("use-application-dns.net", "mask.icloud.com", "mask-h2.icloud.com"):
+    r = q_udp(n)
+    check(r is not None and r.rcode() == dns.rcode.NXDOMAIN, f"{n} -> NXDOMAIN (schaltet die Umgehung ab)")
+r = q_udp("use-application-dns.net", edns=True)
+check(r is not None and r.rcode() == dns.rcode.NXDOMAIN, "auch mit EDNS")
+check(fwd(q_udp("www.icloud.com")), "normale icloud.com-Adressen bleiben erreichbar")
+srv.cmd("allow icloud.com")
+r = q_udp("mask.icloud.com")
+check(r is not None and r.rcode() != dns.rcode.NXDOMAIN, "Ausnahme icloud.com erlaubt Private Relay wieder")
+srv.cmd("unallow icloud.com")
+srv.cmd("pause 1500")
+r = q_udp("use-application-dns.net")
+check(r is not None and r.rcode() != dns.rcode.NXDOMAIN, "während der Pause nicht gesperrt")
+srv.cmd("resume")
+
+# --- Ausweichanfrage ---
+section("Ausweichanfrage an den zweiten Upstream")
+st_a = srv.stats()
+up_a.drop_prefix = up_b.drop_prefix = None
+# Welcher Upstream ist gerade der Hauptserver? Der verschluckt "hedge."-Anfragen.
+act = int(st_a["upstream"].rsplit(":", 1)[1])
+prim, other = (up_a, up_b) if act == up_a.port else (up_b, up_a)
+prim.drop_prefix = "hedge"
+t0 = time.time()
+r = q_udp("hedge1.example.com", timeout=3)
+dt = time.time() - t0
+check(addrs(r) == [other.ip], f"Hauptserver schweigt -> zweiter springt ein ({addrs(r)})")
+check(0.4 < dt < 1.2, f"nach rund 0,5 s statt erst nach der Wartezeit ({dt:.2f} s)")
+check(int(srv.stats()["failovers"]) == int(st_a["failovers"]), "einmal einspringen ist noch kein Serverwechsel")
+r = q_udp("hedge2.example.com", timeout=3)
+check(addrs(r) == [other.ip], "zweites Mal genauso")
+st_b = srv.stats()
+check(int(st_b["retries"]) >= int(st_a["retries"]) + 2, f"Ausweichanfragen gezählt ({st_a['retries']} -> {st_b['retries']})")
+r = q_udp("hedge3.example.com", timeout=3)   # drittes Einspringen -> nach Ablauf dauerhafter Wechsel
+time.sleep(1.0)
+st_c = srv.stats()
+check(int(st_c["failovers"]) == int(st_a["failovers"]) + 1, "nach 3 Aussetzern dauerhaft gewechselt")
+t0 = time.time()
+r = q_udp("hedge4.example.com", timeout=3)
+check(addrs(r) == [other.ip] and time.time() - t0 < 0.3, "danach antwortet der neue Hauptserver sofort")
+prim.drop_prefix = None
+t0 = time.time()
+r = q_udp("normal-after-hedge.example.com", timeout=3)
+check(fwd(r) and time.time() - t0 < 0.3, "normale Anfragen ohne Verzögerung")
+
+# Hauptserver nur langsam (antwortet nach 0,7 s, zweiter schneller): darf NICHT wechseln
+st_d = srv.stats()
+act = int(st_d["upstream"].rsplit(":", 1)[1])
+prim2 = up_a if act == up_a.port else up_b
+for i in range(5):
+    q_udp(f"slow.lag{i}.example.com", timeout=3)   # "slow." = 0,5 s beim Fake-Upstream, beide gleich
+time.sleep(1.0)
+check(int(srv.stats()["failovers"]) == int(st_d["failovers"]), "langsamer, aber antwortender Hauptserver wird nicht gewechselt")
 
 # --- Eigene Listen und Pause ---
 section("Ausnahmen, eigene Sperren, Pause")

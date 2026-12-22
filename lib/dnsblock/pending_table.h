@@ -18,6 +18,11 @@ struct PendingEntry {
   uint16_t qtype = 0;
   uint64_t nameKey = 0;
   uint64_t sentMs = 0;
+  uint8_t primary = 0;      // an welchen Upstream zuerst geschickt
+  bool hedged = false;      // schon zusätzlich an den zweiten geschickt?
+  bool answered = false;    // Client hat schon eine Antwort (vom zweiten), warte noch auf den Haupt-Upstream
+  uint16_t qlen = 0;        // gemerkte Anfrage (mit neuer ID) für die Ausweichanfrage
+  uint8_t query[320];
 };
 
 class PendingTable {
@@ -26,7 +31,8 @@ class PendingTable {
 
   // Gibt die neue ID zurück oder -1, wenn alle Plätze belegt sind.
   int insert(const ClientAddr& client, uint16_t origId, uint64_t nameKey, uint16_t qtype,
-             uint64_t nowMs, uint8_t randomHigh);
+             uint64_t nowMs, uint8_t randomHigh, const uint8_t* query = nullptr, size_t qlen = 0,
+             uint8_t primary = 0);
   int insert(uint32_t clientIp, uint16_t clientPort, uint16_t origId, uint64_t nameKey,
              uint16_t qtype, uint64_t nowMs, uint8_t randomHigh) {
     return insert(ClientAddr::v4(clientIp, clientPort), origId, nameKey, qtype, nowMs, randomHigh);
@@ -34,8 +40,13 @@ class PendingTable {
   // Liefert den Eintrag zu einer ID (oder nullptr), ohne ihn zu entfernen.
   const PendingEntry* find(uint16_t newId) const;
   void remove(uint16_t newId);
-  // Entfernt Einträge älter als timeoutMs, gibt die Anzahl zurück.
-  size_t expire(uint64_t nowMs, uint64_t timeoutMs);
+  // Entfernt Einträge älter als timeoutMs, gibt die Anzahl zurück. primaryMisses (optional):
+  // davon Einträge, bei denen der Client schon bedient war, aber der Haupt-Upstream nie antwortete.
+  size_t expire(uint64_t nowMs, uint64_t timeoutMs, size_t* primaryMisses = nullptr);
+  void markAnswered(uint16_t newId);
+  // Einträge, die seit hedgeMs ohne Antwort sind und noch keine Ausweichanfrage hatten:
+  // werden markiert und nach out kopiert (höchstens max). Gibt die Anzahl zurück.
+  size_t takeHedges(uint64_t nowMs, uint64_t hedgeMs, PendingEntry* out, size_t max);
   size_t inUse() const { return used_; }
 
  private:

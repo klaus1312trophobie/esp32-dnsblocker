@@ -22,6 +22,7 @@ constexpr uint16_t kClassIN = 1;
 constexpr uint8_t kRcodeNoError = 0;
 constexpr uint8_t kRcodeFormErr = 1;
 constexpr uint8_t kRcodeServFail = 2;
+constexpr uint8_t kRcodeNxDomain = 3;
 constexpr uint8_t kRcodeNotImp = 4;
 constexpr uint8_t kRcodeRefused = 5;
 

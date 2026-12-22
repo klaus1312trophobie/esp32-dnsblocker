@@ -30,7 +30,8 @@
 // Hagezi Multi "Normal": guter Mittelweg aus Werbung/Tracking blocken und
 // wenig kaputten Seiten. Mehrere Listen mit \n trennen.
 #define DEFAULT_BLOCKLISTS \
-  "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/multi.txt"
+  "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/multi.txt\n" \
+  "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/doh.txt"
 
 // Höchstzahl Domains im Speicher (8 Byte pro Domain, 300.000 = 2,4 MB PSRAM)
 #define MAX_DOMAINS 300000

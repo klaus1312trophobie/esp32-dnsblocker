@@ -1257,6 +1257,23 @@ static void testNetAddr() {
   CHECK_EQ(formatClient(s.recent(1, false)[0].client), "fd00:1234:5678::53");
 }
 
+// ---------- Signal-Domains ----------
+
+static void testCanary() {
+  gTest = "canary";
+  auto c = [](const char* n) { return isCanaryDomain(n, std::strlen(n)); };
+  CHECK(c("use-application-dns.net"));
+  CHECK(c("mask.icloud.com"));
+  CHECK(c("mask-h2.icloud.com"));
+  CHECK(c("x.use-application-dns.net"));
+  CHECK(!c("application-dns.net"));
+  CHECK(!c("xuse-application-dns.net"));
+  CHECK(!c("icloud.com"));
+  CHECK(!c("www.icloud.com"));
+  CHECK(!c("mask.icloud.com.evil"));
+  CHECK(!c(""));
+}
+
 // ---------- Status-LED ----------
 
 static void testStatusLed() {
@@ -1352,6 +1369,7 @@ int main() {
       {"Selbsttest am echten Server", testSelfTestReal},
       {"Status-LED", testStatusLed},
       {"Client-Adressen IPv4/IPv6", testNetAddr},
+      {"Signal-Domains", testCanary},
   };
   for (auto& t : tests) {
     int before = gFail;

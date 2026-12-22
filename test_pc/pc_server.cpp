@@ -289,7 +289,7 @@ int main(int argc, char** argv) {
       std::cout << "STATS total=" << c.total << " blocked=" << c.blocked
                 << " forwarded=" << c.forwarded << " allowed=" << c.allowed
                 << " errors=" << c.errors << " timeouts=" << c.upstreamTimeouts
-                << " failovers=" << c.upstreamFailovers << " dropped=" << c.droppedFull
+                << " failovers=" << c.upstreamFailovers << " retries=" << c.upstreamRetries << " dropped=" << c.droppedFull
                 << " pending=" << server.pendingCount() << " gravity=" << filter.gravitySize()
                 << " upstream=" << server.currentUpstream() << "\n";
     }

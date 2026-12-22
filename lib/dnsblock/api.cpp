@@ -114,6 +114,7 @@ HttpResponse Api::status(uint64_t nowMs) {
   o += ",\"errors\":" + u64(c.errors);
   o += ",\"upstream_timeouts\":" + u64(c.upstreamTimeouts);
   o += ",\"failovers\":" + u64(c.upstreamFailovers);
+  o += ",\"retries\":" + u64(c.upstreamRetries);
   o += ",\"dropped\":" + u64(c.droppedFull);
   o += ",\"blocked_pct\":" + std::string(pct);
   o += ",\"gravity\":" + u64(f_.gravitySize());

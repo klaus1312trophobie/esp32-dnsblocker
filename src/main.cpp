@@ -651,8 +651,8 @@ void setup() {
   if (parseHostPort(UPSTREAM_DNS_2, 53, up)) cfg.upstreams.push_back(up);
   gDns = new DnsServer(gFilter, *gStats, cfg);
   if (gDns->open()) {
-    xTaskCreatePinnedToCore(udpTask, "dns_udp", 8192, nullptr, 3, nullptr, 1);
-    xTaskCreatePinnedToCore(tcpTask, "dns_tcp", 8192, nullptr, 2, nullptr, 1);
+    xTaskCreatePinnedToCore(udpTask, "dns_udp", 12288, nullptr, 3, nullptr, 1);
+    xTaskCreatePinnedToCore(tcpTask, "dns_tcp", 12288, nullptr, 2, nullptr, 1);
   } else {
     DNSB_LOG("FEHLER: DNS-Server konnte nicht starten");
   }

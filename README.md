@@ -17,7 +17,12 @@ Er beantwortet nur die Frage „welche IP hat diese Domain?“, das kostet weder
 - Lädt die Listen jede Nacht um 4 Uhr per HTTPS neu (mit echter Zertifikatsprüfung) und speichert
   sie im Flash – nur wenn sich etwas geändert hat. Nach einem Stromausfall blockt er sofort wieder.
 - Weboberfläche unter `http://dnsblocker.local` bzw. der festen IP (siehe unten)
-- Fällt Quad9 aus, wechselt er automatisch zum zweiten DNS-Server
+- Antwortet Quad9 nicht binnen 0,5 s, fragt er zusätzlich den zweiten Server (wer zuerst antwortet,
+  gewinnt). Schweigt der Hauptserver dreimal ganz, wechselt er dauerhaft.
+- Verhindert, dass Geräte am Blocker vorbeigehen: Firefox schaltet sein „DNS über HTTPS“ automatisch ab
+  (über die Signal-Domain `use-application-dns.net`), iCloud Private Relay ebenso (`mask.icloud.com`),
+  und die bekannten DoH-Server (Cloudflare, Google, …) stehen auf einer eigenen Sperrliste.
+  Wer Private Relay behalten will: `icloud.com` als Ausnahme eintragen.
 - Versteht hosts-Listen (`0.0.0.0 domain`) und Adblock-Listen (`||domain^`, inkl. Subdomains)
 - Überwacht sich selbst und startet bei Problemen von allein neu (siehe unten)
 
@@ -198,8 +203,10 @@ FritzBox, die schläft nie.
 - YouTube-Werbung lässt sich per DNS nicht blocken (kommt von denselben Servern wie die Videos).
   Das kann Pi-hole auch nicht.
 - In der Statistik erscheinen alle Anfragen als von der FritzBox, nicht pro Gerät.
-- Geräte mit fest eingestelltem DNS (z. B. manche Smart-TVs mit 8.8.8.8) oder „Privates DNS“ /
-  DNS-over-HTTPS im Browser umgehen den Blocker.
+- Geräte mit fest eingestellter DNS-IP (z. B. manche Smart-TVs mit 8.8.8.8) umgehen den Blocker –
+  per DNS lässt sich eine feste IP nicht sperren. Bekannte DoH-Server über ihren Namen werden gesperrt.
+- Android mit „Privates DNS“ fest auf z. B. `dns.google`: Da dieser Server gesperrt ist, hat das Handy dann
+  kein DNS – „Privates DNS“ auf „Automatisch“ oder „Aus“ stellen.
 - Geräte und FritzBox merken sich DNS-Antworten eine Weile. Gesperrte Antworten gelten nur 10 Sekunden,
   „Pause“ und „Ausnahme“ wirken also fast sofort. Eine neue *Sperre* für eine schon besuchte Domain
   greift erst, wenn deren gemerkte Antwort abläuft (je nach Domain Sekunden bis etwa eine Stunde).

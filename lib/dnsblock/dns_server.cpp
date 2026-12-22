@@ -19,6 +19,16 @@
 
 namespace dnsb {
 
+bool isCanaryDomain(const char* name, size_t n) {
+  static const char* const kCanaries[] = {"use-application-dns.net", "mask.icloud.com", "mask-h2.icloud.com"};
+  for (const char* c : kCanaries) {
+    size_t cl = std::strlen(c);
+    if (n == cl && std::memcmp(name, c, n) == 0) return true;
+    if (n > cl && name[n - cl - 1] == '.' && std::memcmp(name + n - cl, c, cl) == 0) return true;
+  }
+  return false;
+}
+
 bool parseHostPort(const std::string& s, uint16_t defaultPort, sockaddr_in& out) {
   std::memset(&out, 0, sizeof(out));
   out.sin_family = AF_INET;
@@ -218,6 +228,11 @@ DnsServer::Action DnsServer::decide(const uint8_t* buf, size_t n, const ClientAd
     replyLen = buildBlockedResponse(buf, q, reply, replyCap, 0);
     return replyLen ? Action::Reply : Action::Drop;
   }
+  if (isCanaryDomain(q.name, q.nameLen) && !filter_.paused(now) && !filter_.isAllowed(q.name, q.nameLen)) {
+    stats_.record(q.name, q.qtype, clientIp, Verdict::Blocked, now);
+    replyLen = buildErrorResponse(buf, q, kRcodeNxDomain, reply, replyCap);
+    return replyLen ? Action::Reply : Action::Drop;
+  }
   stats_.record(q.name, q.qtype, clientIp, v, now);
   if (v == Verdict::Blocked || v == Verdict::BlockedUser) {
     replyLen = buildBlockedResponse(buf, q, reply, replyCap, cfg_.blockTtl);
@@ -249,7 +264,8 @@ void DnsServer::onClientPacket(int fd, uint8_t* buf, size_t n, const ClientAddr&
   {
     std::lock_guard<std::mutex> lock(pendingMutex_);
     id = pending_.insert(from, q.id, domainKey(q.name, q.nameLen, false), q.qtype, now,
-                         (uint8_t)(randomU32() & 0xFF));
+                         (uint8_t)(randomU32() & 0xFF), buf, n,
+                         (uint8_t)(upIdx_ % cfg_.upstreams.size()));
   }
   bool sent = false;
   if (id >= 0) {
@@ -288,11 +304,32 @@ void DnsServer::onUpstreamPacket(uint8_t* buf, size_t n, const sockaddr_in& from
     }
     if (!ok) return;
     e = *p;
-    pending_.remove(id);
+    const sockaddr_in& prim = cfg_.upstreams[e.primary % cfg_.upstreams.size()];
+    bool fromPrimary = prim.sin_addr.s_addr == from.sin_addr.s_addr && prim.sin_port == from.sin_port;
+    if (fromPrimary) {
+      // Hauptserver hat geantwortet (evtl. verspätet): alles gut, Eintrag fertig
+      pending_.remove(id);
+      consecutiveTimeouts_ = 0;
+      if (e.answered) return;  // Client hatte schon die Antwort vom zweiten
+    } else {
+      // Der zweite war schneller: Client bedienen, aber weiter auf den Hauptserver warten.
+      // Antwortet der bis zum Timeout gar nicht, zählt das als sein Aussetzer.
+      if (e.answered) return;
+      pending_.markAnswered(id);
+    }
   }
-  consecutiveTimeouts_ = 0;
   wr16(buf, e.origId);
   sendToClient(e.client, buf, n);
+}
+
+void DnsServer::primaryMissed(uint32_t n) {
+  consecutiveTimeouts_ += n;
+  if (cfg_.upstreams.size() > 1 && consecutiveTimeouts_ >= cfg_.failoverAfterTimeouts) {
+    upIdx_ = (upIdx_ + 1) % cfg_.upstreams.size();
+    consecutiveTimeouts_ = 0;
+    stats_.addFailover();
+    DNSB_LOG("Upstream antwortet nicht zuverlässig, wechsle zu %s", currentUpstream().c_str());
+  }
 }
 
 void DnsServer::runUdp(const std::atomic<bool>& stop) {
@@ -338,19 +375,26 @@ void DnsServer::runUdp(const std::atomic<bool>& stop) {
     }
     if (now - lastExpire >= 100) {
       lastExpire = now;
-      size_t expired;
+      size_t expired, misses;
       {
         std::lock_guard<std::mutex> lock(pendingMutex_);
-        expired = pending_.expire(now, cfg_.upstreamTimeoutMs);
+        expired = pending_.expire(now, cfg_.upstreamTimeoutMs, &misses);
       }
-      if (expired) {
-        stats_.addUpstreamTimeouts(expired);
-        consecutiveTimeouts_ += (uint32_t)expired;
-        if (cfg_.upstreams.size() > 1 && consecutiveTimeouts_ >= cfg_.failoverAfterTimeouts) {
-          upIdx_ = (upIdx_ + 1) % cfg_.upstreams.size();
-          consecutiveTimeouts_ = 0;
-          stats_.addFailover();
-          DNSB_LOG("Upstream antwortet nicht, wechsle zu %s", currentUpstream().c_str());
+      if (expired) stats_.addUpstreamTimeouts(expired);
+      if (expired + misses) primaryMissed((uint32_t)(expired + misses));
+      // Ausweichanfrage: nach hedgeMs ohne Antwort dieselbe Anfrage an den anderen Upstream
+      if (cfg_.hedgeMs && cfg_.upstreams.size() > 1) {
+        // Zwischenspeicher ist Teil des Objekts (nicht auf dem Stack: ein Eintrag ist ~370 Byte,
+        // der Stack der DNS-Aufgabe auf dem ESP nur wenige KB)
+        size_t nh;
+        {
+          std::lock_guard<std::mutex> lock(pendingMutex_);
+          nh = pending_.takeHedges(now, cfg_.hedgeMs, hedgeBuf_, kHedgeBuf);
+        }
+        for (size_t i = 0; i < nh; i++) {
+          const sockaddr_in& alt = cfg_.upstreams[(hedgeBuf_[i].primary + 1) % cfg_.upstreams.size()];
+          sendto(upFd_, hedgeBuf_[i].query, hedgeBuf_[i].qlen, 0, (const sockaddr*)&alt, sizeof(alt));
+          stats_.addRetry();
         }
       }
     }

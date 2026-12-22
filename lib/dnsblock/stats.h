@@ -24,7 +24,7 @@ struct LogEntry {
 
 struct Counters {
   uint64_t total = 0, blocked = 0, forwarded = 0, allowed = 0, errors = 0;
-  uint64_t upstreamTimeouts = 0, upstreamFailovers = 0, droppedFull = 0;
+  uint64_t upstreamTimeouts = 0, upstreamFailovers = 0, droppedFull = 0, upstreamRetries = 0;
 };
 
 struct HourBucket {
@@ -45,6 +45,7 @@ class Stats {
   }
   void addUpstreamTimeouts(uint64_t n);
   void addFailover();
+  void addRetry();
   void addDroppedFull();
 
   Counters counters() const;

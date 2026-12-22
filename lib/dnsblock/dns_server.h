@@ -30,10 +30,16 @@ struct ServerConfig {
   uint32_t blockTtl = 10;               // Sekunden; kurz, damit "Pause" schnell wirkt
   uint64_t upstreamTimeoutMs = 4000;
   uint32_t failoverAfterTimeouts = 3;   // so viele Aussetzer in Folge -> nächster Upstream
+  uint64_t hedgeMs = 500;               // so lange ohne Antwort -> zusätzlich den zweiten Upstream fragen (0 = aus)
   int tcpIoTimeoutMs = 3000;
 };
 
 // "9.9.9.9" oder "9.9.9.9:53" -> sockaddr_in. false bei Fehler.
+// Signal-Domains: antwortet der DNS-Server darauf mit "gibt es nicht" (NXDOMAIN),
+// schalten Firefox sein DNS über HTTPS und Apple iCloud Private Relay von selbst ab –
+// beide würden sonst am Blocker vorbei auflösen.
+bool isCanaryDomain(const char* name, size_t n);
+
 bool parseHostPort(const std::string& s, uint16_t defaultPort, sockaddr_in& out);
 std::string formatHostPort(const sockaddr_in& a);
 std::string formatIp(uint32_t ipNetworkOrder);
@@ -75,6 +81,7 @@ class DnsServer {
   bool answerSync(const uint8_t* q, size_t n, const ClientAddr& client, std::vector<uint8_t>& out);
   bool tcpForward(const uint8_t* q, size_t n, std::vector<uint8_t>& out);
   bool isUpstream(const sockaddr_in& a) const;
+  void primaryMissed(uint32_t n);  // zählt Aussetzer des Haupt-Upstreams, wechselt ggf.
   void openIpv6();
   sockaddr_in upstream() const;
 
@@ -85,6 +92,8 @@ class DnsServer {
   int udp6Fd_ = -1, tcp6Fd_ = -1;  // IPv6 (optional)
   mutable std::mutex pendingMutex_;
   PendingTable pending_;
+  static constexpr size_t kHedgeBuf = 16;
+  PendingEntry hedgeBuf_[kHedgeBuf];  // nur von der UDP-Schleife benutzt
   std::atomic<size_t> upIdx_{0};
   uint32_t consecutiveTimeouts_ = 0;
   std::atomic<uint64_t> beats_{0};

@@ -34,6 +34,11 @@ Verdict Filter::check(const char* name, size_t n, uint64_t nowMs) const {
   return Verdict::Forward;
 }
 
+bool Filter::isAllowed(const char* name, size_t n) const {
+  std::lock_guard<std::mutex> lock(m_);
+  return allowSet_.contains(name, n);
+}
+
 void Filter::setGravity(std::shared_ptr<DomainSet> g) {
   std::lock_guard<std::mutex> lock(m_);
   gravity_ = std::move(g);

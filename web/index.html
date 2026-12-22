@@ -672,7 +672,7 @@ function renderSys(){const s=st,y=s.system||{},g=$("#sys");g.textContent="";
     tile(h("span",{class:"led "+(y.led||"off")}),"Status-LED",LEDN[y.led]||"–",y.led_text||""),
     tile(icon("clock"),"Laufzeit",dur(s.uptime_ms),"Start: "+(y.reset||"–")),
     tile(icon("restart"),"Unerwartete Neustarts",fmt(y.restarts),"seit dem Einstecken"),
-    tile(icon("globe"),"Upstream-DNS",(s.upstream||"–").replace(/:53$/,""),fmt(s.upstream_timeouts)+" ohne Antwort · "+fmt(s.failovers)+" Wechsel"),
+    tile(icon("globe"),"Upstream-DNS",(s.upstream||"–").replace(/:53$/,""),fmt(s.retries)+" ausgewichen · "+fmt(s.upstream_timeouts)+" ohne Antwort · "+fmt(s.failovers)+" Wechsel"),
     tile(icon("send"),"Weitergeleitet",fmt(s.forwarded),fmt(s.errors)+" fehlerhaft · "+fmt(s.dropped)+" verworfen"),
     tile(icon("net"),"Netzwerk",y.ip||"–",y.wifi_drops?fmt(y.wifi_drops)+" WLAN-Abbrüche seit dem Start":"keine WLAN-Abbrüche"),
     tile(icon("globe"),"IPv6 für die FritzBox",y.ipv6_dns||"noch keine",y.ipv6_dns?(y.ipv6_active?"als DNSv6-Server eintragen":"IPv6-DNS läuft nicht"):"wartet auf die FritzBox (IPv6 im Heimnetz)"),
