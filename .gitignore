@@ -1,0 +1,11 @@
+# Persönliche Daten – nie ins Repository
+include/config.h
+ota_secret.ini
+
+# Bauprodukte
+.pio/
+test_pc/unit_tests
+test_pc/pc_server
+lib/dnsblock/web_ui.h
+__pycache__/
+*.pyc

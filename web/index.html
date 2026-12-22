@@ -1,0 +1,699 @@
+<!doctype html>
+<!--
+  Weboberfläche des DNS-Blockers. Diese Datei wird beim Kompilieren automatisch
+  in die Firmware gepackt (tools/embed_web_ui.py -> lib/dnsblock/web_ui.h).
+  Regeln: nichts aus dem Internet nachladen, Daten nur per textContent einfügen.
+-->
+<html lang="de" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="color-scheme" content="dark light">
+<title>DNS-Blocker</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 2.5 5 6.6v7.9c0 6.9 4.6 12.4 11 14.9 6.4-2.5 11-8 11-14.9V6.6z' fill='%23f5b041'/%3E%3Cpath d='M11 16.2l3.4 3.4 6.8-7' fill='none' stroke='%230a0f1c' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<script>
+(function(){var t;try{t=localStorage.getItem("dnsb-theme")}catch(e){}
+if(t!=="light"&&t!=="dark")t=matchMedia("(prefers-color-scheme: light)").matches?"light":"dark";
+document.documentElement.setAttribute("data-theme",t)})();
+</script>
+<style>
+:root{
+  --bg:#0a0f1c;--glow1:rgba(45,212,191,.09);--glow2:rgba(245,176,65,.07);
+  --card:#0f1626;--card-hi:#141d31;--inset:#0b1120;--line:#1d2639;--line-2:#2a354c;
+  --fg:#e6edf7;--muted:#8d9ab1;--faint:#5f6c84;
+  --amber:#f5b041;--amber-soft:rgba(245,176,65,.13);
+  --teal:#2dd4bf;--teal-soft:rgba(45,212,191,.13);
+  --red:#fb7185;--red-soft:rgba(251,113,133,.14);
+  --violet:#a78bfa;--violet-soft:rgba(167,139,250,.15);
+  --blue:#60a5fa;--blue-soft:rgba(96,165,250,.14);
+  --on-acc:#03221e;--head:rgba(10,15,28,.74);
+  --shadow:0 1px 0 rgba(255,255,255,.035) inset,0 14px 34px -18px rgba(0,0,0,.75);
+  --mono:ui-monospace,"SF Mono","JetBrains Mono","Cascadia Mono",Menlo,Consolas,monospace;
+  --r:18px;
+}
+:root[data-theme=light]{
+  --bg:#f3f5fa;--glow1:rgba(13,148,136,.08);--glow2:rgba(217,119,6,.07);
+  --card:#fff;--card-hi:#fff;--inset:#f5f7fb;--line:#e3e8f1;--line-2:#d3dae6;
+  --fg:#101828;--muted:#5a687f;--faint:#8c98ad;
+  --amber:#d97706;--amber-soft:rgba(217,119,6,.11);
+  --teal:#0d9488;--teal-soft:rgba(13,148,136,.11);
+  --red:#e11d48;--red-soft:rgba(225,29,72,.09);
+  --violet:#7c3aed;--violet-soft:rgba(124,58,237,.1);
+  --blue:#2563eb;--blue-soft:rgba(37,99,235,.09);
+  --on-acc:#fff;--head:rgba(243,245,250,.82);
+  --shadow:0 1px 2px rgba(16,24,40,.04),0 12px 32px -20px rgba(16,24,40,.28);
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;min-height:100vh;color:var(--fg);
+  background:radial-gradient(1000px 560px at -5% -12%,var(--glow1),transparent 60%),radial-gradient(900px 520px at 105% -8%,var(--glow2),transparent 58%),var(--bg);
+  background-attachment:fixed;font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased}
+button,input,textarea{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
+.ic{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+
+/* Kopfzeile */
+.top{position:sticky;top:0;z-index:20;display:flex;align-items:center;justify-content:space-between;gap:12px;
+  padding:12px max(16px,calc((100% - 1140px)/2 + 16px));background:var(--head);
+  backdrop-filter:saturate(1.5) blur(14px);-webkit-backdrop-filter:saturate(1.5) blur(14px);border-bottom:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:12px;min-width:0}
+.logo{width:34px;height:34px;flex:none;filter:drop-shadow(0 4px 14px var(--amber-soft))}
+.logo .sh{fill:var(--amber)}
+.logo .tk{fill:none;stroke:var(--bg);stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
+.name{font-weight:750;font-size:17px;letter-spacing:-.015em;line-height:1.2}
+.sub{color:var(--muted);font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.top-r{display:flex;align-items:center;gap:10px;flex:none}
+.pill{display:inline-flex;align-items:center;gap:8px;padding:6px 12px 6px 10px;border-radius:99px;font-size:13px;font-weight:650;white-space:nowrap;color:var(--teal);background:var(--teal-soft)}
+.pill i{width:8px;height:8px;border-radius:50%;background:currentColor;animation:pulse 2.4s infinite}
+.pill.pause{color:var(--amber);background:var(--amber-soft)}
+.pill.err{color:var(--red);background:var(--red-soft)}
+.pill.warn{color:var(--violet);background:var(--violet-soft)}
+.badge{font-size:11px;font-weight:700;letter-spacing:.06em;color:var(--violet);border:1px solid var(--violet);border-radius:6px;padding:2px 6px}
+.icon-btn{display:inline-grid;place-items:center;width:36px;height:36px;border-radius:10px;border:1px solid var(--line-2);background:var(--card-hi);color:var(--muted);cursor:pointer;transition:color .15s,border-color .15s}
+.icon-btn:hover{color:var(--fg);border-color:var(--muted)}
+.icon-btn.sm{width:30px;height:30px;border-radius:8px}
+.icon-btn.sm .ic{width:16px;height:16px}
+@keyframes pulse{0%{box-shadow:0 0 0 0 currentColor}70%{box-shadow:0 0 0 7px transparent}100%{box-shadow:0 0 0 0 transparent}}
+
+/* Grundgerüst */
+main{max-width:1140px;margin:0 auto;padding:22px 16px 28px;display:grid;gap:16px}
+.card{background:linear-gradient(180deg,var(--card-hi),var(--card));border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow);padding:18px;min-width:0}
+.card-h{display:flex;align-items:baseline;justify-content:space-between;gap:6px 12px;flex-wrap:wrap;margin-bottom:14px}
+h1,h2{margin:0;letter-spacing:-.015em}
+h2{font-size:15px;font-weight:650}
+.hint{color:var(--faint);font-size:12.5px}
+body.offline main{opacity:.5;filter:saturate(.4);transition:opacity .4s,filter .4s}
+
+/* Oberer Bereich: Ring + Kacheln */
+.hero{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:16px}
+.ring-card{display:flex;align-items:center;gap:26px;padding:22px 24px}
+.ring{position:relative;width:172px;height:172px;flex:none}
+.ring svg{width:100%;height:100%;transform:rotate(-90deg);overflow:visible}
+.ring circle{fill:none;stroke-width:13}
+.ring .track{stroke:var(--line-2);opacity:.55}
+.ring .arc{stroke:var(--amber);stroke-linecap:round;stroke-dasharray:527.8;stroke-dashoffset:527.8;transition:stroke-dashoffset 1.1s cubic-bezier(.2,.8,.2,1);filter:drop-shadow(0 0 8px var(--amber-soft))}
+body[data-state=pause] .ring .arc{stroke:var(--faint);filter:none}
+.ring-c{position:absolute;inset:0;display:grid;place-content:center;text-align:center}
+.pct{font-size:42px;font-weight:780;letter-spacing:-.04em;line-height:1}
+.pct small{font-size:18px;font-weight:600;color:var(--muted);margin-left:2px}
+.ring-l{color:var(--muted);font-size:12.5px;margin-top:5px}
+.eyebrow{font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--teal)}
+body[data-state=pause] .eyebrow{color:var(--amber)}
+body[data-state=err] .eyebrow{color:var(--red)}
+body[data-state=warn] .eyebrow{color:var(--violet)}
+h1{font-size:24px;font-weight:750;margin:6px 0;line-height:1.2}
+.ring-txt{min-width:0}
+.ring-txt p{margin:0;color:var(--muted)}
+.facts{display:flex;flex-wrap:wrap;gap:6px;margin-top:16px}
+.fact{font-size:12.5px;color:var(--muted);background:var(--inset);border:1px solid var(--line);border-radius:99px;padding:4px 10px;white-space:nowrap}
+.fact b{color:var(--fg);font-weight:650}
+.tiles{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.tile{display:flex;flex-direction:column;padding:16px 18px}
+.t-l{display:flex;align-items:center;gap:7px;color:var(--muted);font-size:13px;font-weight:600}
+.t-v{font-size:30px;font-weight:760;letter-spacing:-.03em;line-height:1.15;margin-top:6px}
+.t-v small{font-size:13px;font-weight:600;color:var(--muted);letter-spacing:0}
+.tile.amber .t-v{color:var(--amber)}
+.t-s{color:var(--faint);font-size:12.5px;margin-top:auto;padding-top:4px}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--teal);color:var(--teal);animation:pulse 2s infinite;display:inline-block;flex:none}
+.spark{width:100%;height:30px;margin-top:auto;display:block;overflow:visible}
+#spark-l{fill:none;stroke:var(--teal);stroke-width:2;vector-effect:non-scaling-stroke;stroke-linejoin:round}
+#spark-a{fill:var(--teal-soft)}
+
+/* 24-Stunden-Diagramm */
+.legend{display:flex;gap:14px;font-size:12.5px;color:var(--muted)}
+.lg{display:inline-flex;align-items:center;gap:6px}
+.lg::before{content:"";width:10px;height:10px;border-radius:3px;background:var(--c)}
+.lg.teal{--c:var(--teal)}
+.lg.amber{--c:var(--amber)}
+.chart{position:relative;height:180px;touch-action:pan-y;cursor:crosshair}
+.chart svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.c-grid line{stroke:var(--line);stroke-dasharray:2 6;vector-effect:non-scaling-stroke}
+.c-at{fill:url(#gt)}
+.c-ab{fill:url(#ga)}
+.c-lt,.c-lb{fill:none;stroke-width:2.2;vector-effect:non-scaling-stroke;stroke-linejoin:round}
+.c-lt{stroke:var(--teal)}
+.c-lb{stroke:var(--amber)}
+.s-t1{stop-color:var(--teal);stop-opacity:.32}
+.s-t0{stop-color:var(--teal);stop-opacity:0}
+.s-a1{stop-color:var(--amber);stop-opacity:.5}
+.s-a0{stop-color:var(--amber);stop-opacity:.04}
+.yl{position:absolute;inset:0;pointer-events:none}
+.ylab{position:absolute;left:0;transform:translateY(-120%);font-size:11px;color:var(--muted);background:var(--card-hi);padding:0 5px 0 0;border-radius:4px}
+.cursor{position:absolute;top:0;bottom:0;width:1px;background:var(--line-2);pointer-events:none}
+.cdot{position:absolute;width:10px;height:10px;border-radius:50%;transform:translate(-50%,-50%);border:2px solid var(--card-hi);pointer-events:none}
+.cdot.teal{background:var(--teal)}
+.cdot.amber{background:var(--amber)}
+.tip{position:absolute;top:-8px;transform:translate(-50%,-100%);pointer-events:none;background:var(--card-hi);border:1px solid var(--line-2);border-radius:10px;padding:8px 11px;font-size:12.5px;box-shadow:var(--shadow);white-space:nowrap;z-index:2}
+.tip b{display:block;font-size:12px;color:var(--muted);font-weight:600;margin-bottom:3px}
+.c-empty{position:absolute;inset:0;display:grid;place-items:center;color:var(--faint);font-size:13.5px}
+.axis{display:flex;justify-content:space-between;color:var(--faint);font-size:11.5px;margin-top:8px}
+
+/* Pause + Prüfen */
+.duo{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.seg{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;background:var(--inset);border:1px solid var(--line);padding:4px;border-radius:13px}
+.seg button{border:0;background:transparent;padding:10px 6px;border-radius:9px;font-size:13.5px;font-weight:600;cursor:pointer;color:var(--muted);transition:background .15s,color .15s}
+.seg button:hover{background:var(--amber-soft);color:var(--amber)}
+.cd-row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.cd{font-family:var(--mono);font-size:32px;font-weight:700;color:var(--amber);letter-spacing:-.02em;line-height:1.1}
+.bar{height:6px;border-radius:99px;background:var(--line);margin-top:14px;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--amber);border-radius:inherit;transition:width 1s linear}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;border:1px solid var(--line-2);background:var(--card-hi);padding:9px 15px;border-radius:11px;font-size:14px;font-weight:650;cursor:pointer;transition:border-color .15s,filter .15s,transform .05s;white-space:nowrap}
+.btn:hover{border-color:var(--muted)}
+.btn:active{transform:translateY(1px)}
+.btn.pri{background:var(--teal);border-color:transparent;color:var(--on-acc)}
+.btn.pri:hover{filter:brightness(1.08)}
+.btn.sm{padding:7px 12px;font-size:13.5px}
+.btn.danger{color:var(--red);border-color:var(--red-soft)}
+.btn.danger:hover{border-color:var(--red)}
+.btn[disabled]{opacity:.45;pointer-events:none}
+.search{display:flex;align-items:center;gap:8px;background:var(--inset);border:1px solid var(--line);border-radius:13px;padding:4px 4px 4px 12px;transition:border-color .15s}
+.search:focus-within{border-color:var(--teal)}
+.search .ic{color:var(--faint)}
+.search input{flex:1;min-width:0;border:0;background:transparent;outline:0;padding:7px 0;font-family:var(--mono);font-size:14px}
+input::placeholder,textarea::placeholder{color:var(--faint);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.res{display:flex;align-items:center;gap:12px;margin-top:12px;padding:12px 12px 12px 14px;border-radius:13px;background:var(--c-soft);color:var(--c);animation:pop .25s ease-out}
+.res.teal{--c:var(--teal);--c-soft:var(--teal-soft)}
+.res.amber{--c:var(--amber);--c-soft:var(--amber-soft)}
+.res.blue{--c:var(--blue);--c-soft:var(--blue-soft)}
+.res.red{--c:var(--red);--c-soft:var(--red-soft)}
+.res-t{flex:1;min-width:0;display:flex;flex-direction:column}
+.res-t b{font-family:var(--mono);font-size:14px;color:var(--fg);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.res-t span{font-size:13px}
+@keyframes pop{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+
+/* Reiter */
+.tabs{display:flex;gap:4px;overflow-x:auto;scrollbar-width:none;padding:4px;background:var(--card);border:1px solid var(--line);border-radius:15px;margin-top:4px}
+.tabs::-webkit-scrollbar{display:none}
+.tabs button{flex:none;border:0;background:transparent;color:var(--muted);font-size:14px;font-weight:620;padding:9px 15px;border-radius:11px;cursor:pointer;transition:color .15s,background .15s}
+.tabs button:hover{color:var(--fg)}
+.tabs button.on{background:var(--card-hi);color:var(--fg);box-shadow:0 0 0 1px var(--line-2) inset,0 4px 14px -8px rgba(0,0,0,.5)}
+.tabs .n{font-size:11.5px;color:var(--faint);margin-left:3px}
+
+/* Live-Protokoll */
+.toolbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:12px}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line-2);background:transparent;color:var(--muted);border-radius:99px;padding:6px 13px;font-size:13px;font-weight:600;cursor:pointer;transition:background .15s,color .15s,border-color .15s}
+.chip:hover{color:var(--fg)}
+.chip.on{background:var(--fg);border-color:var(--fg);color:var(--bg)}
+.chip.live.on{background:var(--teal-soft);border-color:transparent;color:var(--teal)}
+.chip.live:not(.on) .dot{animation:none;background:var(--faint)}
+.filter{flex:1;min-width:170px}
+.lhead,.lrow{display:grid;grid-template-columns:76px minmax(0,1fr) 64px 124px 34px;align-items:center;gap:12px;padding:7px 10px}
+.lhead{font-size:11.5px;text-transform:uppercase;letter-spacing:.07em;color:var(--faint);font-weight:650;border-bottom:1px solid var(--line)}
+.log{max-height:560px;overflow-y:auto;overscroll-behavior:contain}
+.lrow{font-size:13.5px;border-bottom:1px solid var(--line)}
+.lrow:hover{background:var(--inset)}
+.lt{color:var(--faint);font-size:12.5px}
+.ld{display:flex;align-items:center;gap:10px;min-width:0}
+.vd{width:8px;height:8px;border-radius:50%;flex:none;background:var(--teal)}
+.dn{font-family:var(--mono);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.lq{justify-self:start;font-family:var(--mono);font-size:11px;color:var(--muted);border:1px solid var(--line-2);border-radius:6px;padding:1px 6px}
+.lv{font-size:12.5px;color:var(--muted)}
+.v-blocked .vd,.v-blocked_user .vd{background:var(--amber);box-shadow:0 0 8px var(--amber-soft)}
+.v-blocked .dn,.v-blocked_user .dn{color:var(--amber);text-decoration:line-through;text-decoration-thickness:1px;text-decoration-color:color-mix(in srgb,var(--amber) 45%,transparent)}
+.v-blocked .lv,.v-blocked_user .lv{color:var(--amber)}
+.v-allowed .vd{background:var(--blue)}
+.v-allowed .lv{color:var(--blue)}
+.v-error .vd{background:var(--red)}
+.v-error .lv{color:var(--red)}
+.ab{opacity:0;border:0;background:transparent;color:var(--muted);width:30px;height:30px;border-radius:8px;display:grid;place-items:center;cursor:pointer;transition:opacity .15s,background .15s,color .15s}
+.lrow:hover .ab,.ab:focus-visible{opacity:1}
+.ab:hover{background:var(--card-hi)}
+.ab.ok:hover{color:var(--teal)}
+.ab.no:hover{color:var(--amber)}
+@media (hover:none){.ab{opacity:.85}}
+.lrow.new{animation:rin 1.4s ease-out}
+.lrow.new.v-blocked,.lrow.new.v-blocked_user{animation-name:rinb}
+@keyframes rin{0%{opacity:0;transform:translateY(-6px);background:var(--teal-soft)}20%{opacity:1;transform:none}100%{background:transparent}}
+@keyframes rinb{0%{opacity:0;transform:translateY(-6px);background:var(--amber-soft)}20%{opacity:1;transform:none}100%{background:transparent}}
+.foot{color:var(--faint);font-size:12.5px;margin-top:10px;text-align:right}
+.empty{color:var(--muted);text-align:center;padding:28px 14px;border:1px dashed var(--line-2);border-radius:14px;font-size:14px;margin:8px 0}
+
+/* Top-Listen */
+.two{display:grid;grid-template-columns:1fr 1fr;gap:24px}
+.two h2{margin-bottom:12px}
+.trow{position:relative;display:grid;grid-template-columns:22px minmax(0,1fr) auto;gap:10px;align-items:center;padding:8px 12px;border-radius:10px;margin-bottom:4px;overflow:hidden;font-size:13.5px}
+.trow .tb{position:absolute;left:0;top:0;bottom:0;border-radius:10px;transition:width .7s cubic-bezier(.2,.8,.2,1)}
+.tb.teal{background:var(--teal-soft)}
+.tb.amber{background:var(--amber-soft)}
+.trow>:not(.tb){position:relative}
+.rk{color:var(--faint);font-size:12px;font-weight:650}
+.cnt{font-weight:700;font-size:13.5px}
+
+/* Eigene Listen */
+.add{margin-bottom:14px}
+.ulist{display:grid;gap:6px}
+.urow{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 6px 6px 13px;border-radius:11px;background:var(--inset);border:1px solid var(--line)}
+
+/* Sperrlisten */
+textarea{width:100%;min-height:120px;resize:vertical;background:var(--inset);border:1px solid var(--line);border-radius:13px;padding:12px;font-family:var(--mono);font-size:13px;line-height:1.6;outline:0}
+textarea:focus{border-color:var(--teal)}
+.row{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:12px}
+.row.end{justify-content:flex-end;margin-top:16px}
+.upd{display:inline-flex;align-items:center;gap:8px;color:var(--muted);font-size:13px}
+.spin{width:14px;height:14px;border-radius:50%;border:2px solid var(--line-2);border-top-color:var(--teal);animation:spin .8s linear infinite;flex:none}
+@keyframes spin{to{transform:rotate(360deg)}}
+.srcres{display:grid;gap:6px;margin-top:14px}
+.srow{display:grid;grid-template-columns:20px minmax(0,1fr) auto;align-items:center;gap:4px 10px;padding:10px 12px;border-radius:12px;background:var(--inset);border:1px solid var(--line);font-size:13px;color:var(--teal)}
+.srow .dn{color:var(--fg)}
+.srow.bad{color:var(--red)}
+.srow .err-t{grid-column:2/-1;font-size:12.5px}
+.srow .cnt{color:var(--muted);font-weight:600}
+code{font-family:var(--mono);font-size:.92em;background:var(--inset);border:1px solid var(--line);border-radius:6px;padding:1px 5px}
+p.hint{margin:14px 0 0}
+
+/* System */
+.sgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px}
+.stile{background:var(--inset);border:1px solid var(--line);border-radius:14px;padding:14px 15px;min-width:0}
+.st-l{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:12.5px;font-weight:600}
+.st-l .ic{width:16px;height:16px}
+.st-v.sm{font-size:14px;font-family:var(--mono)}
+.st-v{font-size:19px;font-weight:720;letter-spacing:-.015em;margin-top:5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.st-s{color:var(--faint);font-size:12.5px;margin-top:2px}
+.meter{height:6px;border-radius:99px;background:var(--line);margin-top:11px;overflow:hidden}
+.meter i{display:block;height:100%;border-radius:inherit;background:var(--teal);transition:width .7s}
+.meter.hi i{background:var(--amber)}
+.bars{display:inline-flex;align-items:flex-end;gap:2px;height:13px}
+.bars i{width:4px;border-radius:1px;background:var(--line-2)}
+.bars i.on{background:var(--teal)}
+.led{width:11px;height:11px;border-radius:50%;display:inline-block;flex:none}
+.led.off{border:2px solid var(--line-2)}
+.led.wifi,.led.selftest{background:#ef4444;box-shadow:0 0 10px #ef4444}
+.led.nolist{background:#f97316;box-shadow:0 0 10px #f97316}
+.led.upstream{background:#a855f7;box-shadow:0 0 10px #a855f7}
+.led.wifi{animation:blink 1s steps(2,start) infinite}
+.led.upstream{animation:blink 2s steps(2,start) infinite}
+@keyframes blink{to{visibility:hidden}}
+
+/* Meldungen */
+#toasts{position:fixed;left:50%;bottom:max(18px,env(safe-area-inset-bottom));transform:translateX(-50%);display:grid;gap:8px;z-index:50;justify-items:center;pointer-events:none;width:max-content;max-width:92vw}
+.toast{background:var(--fg);color:var(--bg);padding:10px 16px;border-radius:12px;font-size:14px;font-weight:550;box-shadow:0 14px 34px -12px rgba(0,0,0,.55);opacity:0;transform:translateY(10px) scale(.98);transition:opacity .25s,transform .25s;text-align:center}
+.toast.in{opacity:1;transform:none}
+.toast.err{background:var(--red);color:#fff}
+.foot-main{max-width:1140px;margin:0 auto;padding:4px 16px 30px;color:var(--faint);font-size:12px;text-align:center}
+
+@media (max-width:960px){.hero{grid-template-columns:1fr}}
+@media (max-width:760px){.duo,.two{grid-template-columns:1fr}.ring-card{flex-direction:column;text-align:center;gap:16px}.facts{justify-content:center}}
+@media (max-width:640px){
+  main{padding:16px 12px 24px;gap:12px}
+  .card{padding:15px;border-radius:16px}
+  .tiles{gap:12px}
+  .t-v{font-size:25px}
+  .top .sub{max-width:46vw}
+  .seg{grid-template-columns:repeat(2,1fr)}
+  .lhead{display:none}
+  .lrow{grid-template-columns:minmax(0,1fr) auto 34px;grid-template-areas:"d d a" "t v a";row-gap:2px;padding:9px 6px}
+  .lrow .ld{grid-area:d}.lrow .lt{grid-area:t}.lrow .lv{grid-area:v;justify-self:end}.lrow .lq{display:none}.lrow .ab{grid-area:a}
+  .pill{padding:5px 10px 5px 9px;font-size:12px}
+}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><path class="sh" d="M16 2.5 5 6.6v7.9c0 6.9 4.6 12.4 11 14.9 6.4-2.5 11-8 11-14.9V6.6z"/><path class="tk" d="M11 16.2l3.4 3.4 6.8-7"/></svg>
+    <div class="brand-t"><div class="name">DNS-Blocker</div><div class="sub" id="sub">verbinde …</div></div>
+  </div>
+  <div class="top-r">
+    <span class="badge" id="testb" hidden title="Diese Firmware enthält Testschalter">TEST</span>
+    <span class="pill" id="pill" role="status"><i></i><span id="pill-t">…</span></span>
+    <button class="icon-btn" id="theme" type="button" aria-label="Hell oder dunkel" title="Hell / dunkel"></button>
+  </div>
+</header>
+
+<main>
+  <section class="hero">
+    <article class="card ring-card">
+      <div class="ring" role="img" aria-label="Anteil blockierter Anfragen">
+        <svg viewBox="0 0 200 200"><circle class="track" cx="100" cy="100" r="84"/><circle class="arc" id="arc" cx="100" cy="100" r="84"/></svg>
+        <div class="ring-c"><div class="pct"><span id="pct">–</span><small>%</small></div><div class="ring-l">blockiert</div></div>
+      </div>
+      <div class="ring-txt">
+        <div class="eyebrow" id="eyebrow">Status</div>
+        <h1 id="headline">Verbinde …</h1>
+        <p id="subline">Die Daten werden geladen.</p>
+        <div class="facts" id="facts"></div>
+      </div>
+    </article>
+    <div class="tiles">
+      <article class="card tile"><div class="t-l">Anfragen</div><div class="t-v" id="v-total">–</div><div class="t-s">seit dem Start</div></article>
+      <article class="card tile amber"><div class="t-l">Blockiert</div><div class="t-v" id="v-blocked">–</div><div class="t-s" id="s-blocked">Werbung &amp; Tracker</div></article>
+      <article class="card tile"><div class="t-l">Sperrliste</div><div class="t-v" id="v-grav">–</div><div class="t-s" id="s-grav">Domains</div></article>
+      <article class="card tile"><div class="t-l">Gerade eben <i class="dot"></i></div><div class="t-v"><span id="v-rate">–</span><small> / Min</small></div>
+        <svg class="spark" viewBox="0 0 120 32" preserveAspectRatio="none" aria-hidden="true"><path id="spark-a"/><path id="spark-l"/></svg></article>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-h"><h2>Letzte 24 Stunden</h2><div class="legend"><span class="lg teal">Anfragen</span><span class="lg amber">blockiert</span></div></div>
+    <div class="chart" id="chart">
+      <svg viewBox="0 0 600 160" preserveAspectRatio="none" aria-hidden="true">
+        <defs>
+          <linearGradient id="gt" x1="0" y1="0" x2="0" y2="1"><stop offset="0" class="s-t1"/><stop offset="1" class="s-t0"/></linearGradient>
+          <linearGradient id="ga" x1="0" y1="0" x2="0" y2="1"><stop offset="0" class="s-a1"/><stop offset="1" class="s-a0"/></linearGradient>
+        </defs>
+        <g class="c-grid" id="c-grid"></g>
+        <path class="c-at" id="c-at"/><path class="c-lt" id="c-lt"/>
+        <path class="c-ab" id="c-ab"/><path class="c-lb" id="c-lb"/>
+      </svg>
+      <div class="yl" id="c-yl"></div>
+      <div class="cursor" id="cursor" hidden></div>
+      <i class="cdot teal" id="cd1" hidden></i><i class="cdot amber" id="cd2" hidden></i>
+      <div class="tip" id="tip" hidden></div>
+      <div class="c-empty" id="c-empty" hidden>Noch keine Anfragen in den letzten 24 Stunden</div>
+    </div>
+    <div class="axis"><span>vor 24 Std</span><span>vor 12 Std</span><span>jetzt</span></div>
+  </section>
+
+  <section class="duo">
+    <article class="card">
+      <div class="card-h"><h2>Schutz pausieren</h2><span class="hint">falls eine Seite nicht richtig lädt</span></div>
+      <div class="seg" id="pause-seg"><button type="button" data-m="5">5 Min</button><button type="button" data-m="30">30 Min</button><button type="button" data-m="60">1 Std</button><button type="button" data-m="0">Unbegrenzt</button></div>
+      <div id="paused" hidden>
+        <div class="cd-row"><div><div class="cd" id="cd">–</div><div class="hint">bis der Schutz wieder anspringt</div></div><button class="btn pri" id="resume" type="button">Jetzt einschalten</button></div>
+        <div class="bar"><i id="cd-bar"></i></div>
+      </div>
+    </article>
+    <article class="card">
+      <div class="card-h"><h2>Domain prüfen</h2><span class="hint">wird sie blockiert?</span></div>
+      <form class="search" id="chk-f" autocomplete="off">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m21 21-4.3-4.3M18 11a7 7 0 1 1-14 0 7 7 0 0 1 14 0z"/></svg>
+        <input id="chk" placeholder="z. B. ads.example.com" spellcheck="false" autocapitalize="off" aria-label="Domain">
+        <button class="btn sm" type="submit">Prüfen</button>
+      </form>
+      <div id="chk-r"></div>
+    </article>
+  </section>
+
+  <nav class="tabs" id="tabs" role="tablist" aria-label="Bereiche">
+    <button type="button" role="tab" data-t="log">Live-Protokoll</button>
+    <button type="button" role="tab" data-t="top">Top-Listen</button>
+    <button type="button" role="tab" data-t="allow">Ausnahmen<span class="n" id="allow-n"></span></button>
+    <button type="button" role="tab" data-t="deny">Eigene Sperren<span class="n" id="deny-n"></span></button>
+    <button type="button" role="tab" data-t="src">Sperrlisten</button>
+    <button type="button" role="tab" data-t="sys">System</button>
+  </nav>
+
+  <section class="card panel" id="p-log" role="tabpanel">
+    <div class="toolbar">
+      <div class="chips" id="log-f"><button type="button" class="chip on" data-f="all">Alle</button><button type="button" class="chip" data-f="blocked">Blockiert</button><button type="button" class="chip" data-f="ok">Durchgelassen</button></div>
+      <label class="search filter"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m21 21-4.3-4.3M18 11a7 7 0 1 1-14 0 7 7 0 0 1 14 0z"/></svg><input id="log-q" placeholder="Domain filtern" spellcheck="false" autocapitalize="off" aria-label="Domain filtern"></label>
+      <button type="button" class="chip live on" id="live" aria-pressed="true"><i class="dot"></i>Live</button>
+    </div>
+    <div class="lhead" aria-hidden="true"><span>Zeit</span><span>Domain</span><span>Typ</span><span>Ergebnis</span><span></span></div>
+    <div class="log" id="log"></div>
+    <div class="foot" id="log-count"></div>
+  </section>
+
+  <section class="card panel" id="p-top" role="tabpanel" hidden>
+    <div class="two"><div><h2>Am häufigsten blockiert</h2><div id="top-b"></div></div><div><h2>Am häufigsten angefragt</h2><div id="top-q"></div></div></div>
+  </section>
+
+  <section class="card panel" id="p-allow" role="tabpanel" hidden>
+    <div class="card-h"><h2>Ausnahmen</h2><span class="hint">werden nie blockiert – Subdomains eingeschlossen</span></div>
+    <form class="search add" data-w="allow" autocomplete="off"><input placeholder="z. B. example.com" spellcheck="false" autocapitalize="off" aria-label="Domain für Ausnahme"><button class="btn pri sm" type="submit">Hinzufügen</button></form>
+    <div class="ulist" id="allow-list"></div>
+  </section>
+
+  <section class="card panel" id="p-deny" role="tabpanel" hidden>
+    <div class="card-h"><h2>Eigene Sperren</h2><span class="hint">werden immer blockiert – Subdomains eingeschlossen</span></div>
+    <form class="search add" data-w="deny" autocomplete="off"><input placeholder="z. B. tracker.example.com" spellcheck="false" autocapitalize="off" aria-label="Domain sperren"><button class="btn pri sm" type="submit">Sperren</button></form>
+    <div class="ulist" id="deny-list"></div>
+  </section>
+
+  <section class="card panel" id="p-src" role="tabpanel" hidden>
+    <div class="card-h"><h2>Sperrlisten</h2><span class="hint">eine Adresse pro Zeile, höchstens 10</span></div>
+    <textarea id="urls" spellcheck="false" aria-label="Adressen der Sperrlisten"></textarea>
+    <div class="row"><button class="btn" id="save-urls" type="button">Speichern</button><button class="btn pri" id="upd" type="button">Jetzt neu laden</button><span class="upd" id="upd-msg"></span></div>
+    <div class="srcres" id="srcres"></div>
+    <p class="hint">Die Listen werden außerdem einmal am Tag automatisch neu geladen. Erkannt werden hosts-Dateien und Adblock-Listen (<code>||domain^</code>).</p>
+  </section>
+
+  <section class="card panel" id="p-sys" role="tabpanel" hidden>
+    <div class="sgrid" id="sys"></div>
+    <div class="row end"><button class="btn danger" id="reset" type="button">Statistik zurücksetzen</button></div>
+  </section>
+</main>
+<footer class="foot-main">DNS-Blocker auf ESP32-S3 · Anfragen der FritzBox werden geprüft und weitergeleitet</footer>
+<div id="toasts" aria-live="polite"></div>
+
+<script>
+"use strict";
+const $=(s,r=document)=>r.querySelector(s);
+const $$=(s,r=document)=>Array.from(r.querySelectorAll(s));
+const SVG="http://www.w3.org/2000/svg";
+function h(t,p,...k){const e=document.createElement(t);if(p)for(const n in p){const v=p[n];if(v==null||v===false)continue;
+  if(n==="class")e.className=v;else if(n==="text")e.textContent=v;else if(n.slice(0,2)==="on")e.addEventListener(n.slice(2),v);else e.setAttribute(n,v===true?"":String(v))}
+  for(const c of k.flat()){if(c==null||c===false)continue;e.append(c instanceof Node?c:String(c))}return e}
+const IC={
+  check:"M20 6 9 17l-5-5",x:"M18 6 6 18M6 6l12 12",
+  ban:"M5.6 5.6l12.8 12.8M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z",
+  allow:"M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10zM9 12l2 2 4-4",
+  alert:"M12 9v4M12 17h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z",
+  sun:"M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0z",
+  moon:"M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z",
+  wifi:"M5 12.6a10 10 0 0 1 14 0M8.5 16.1a5 5 0 0 1 7 0M2 8.8a15 15 0 0 1 20 0M12 20h.01",
+  chip:"M9 3v2M15 3v2M9 19v2M15 19v2M3 9h2M3 15h2M19 9h2M19 15h2M7 5h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z",
+  disk:"M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3v12c0 1.7-3.6 3-8 3s-8-1.3-8-3zM4 6c0 1.7 3.6 3 8 3s8-1.3 8-3M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3",
+  pulse:"M3 12h4l3-8 4 16 3-8h4",clock:"M12 7v5l3 3M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z",
+  globe:"M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0zM3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18",
+  restart:"M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5",send:"M4 12h12M12 6l6 6-6 6",net:"M4 7h16M4 12h16M4 17h10"};
+function icon(n){const s=document.createElementNS(SVG,"svg");s.setAttribute("viewBox","0 0 24 24");s.setAttribute("class","ic");s.setAttribute("aria-hidden","true");
+  const p=document.createElementNS(SVG,"path");p.setAttribute("d",IC[n]||"");s.append(p);return s}
+
+const NF=new Intl.NumberFormat("de-DE"),NF1=new Intl.NumberFormat("de-DE",{minimumFractionDigits:1,maximumFractionDigits:1});
+const fmt=n=>n==null||!isFinite(n)?"–":NF.format(Math.round(n));
+const pct1=n=>NF1.format(n);
+function bytes(b){if(b==null||!isFinite(b))return"–";return b>=1048576?NF1.format(b/1048576)+" MB":NF.format(Math.round(b/1024))+" KB"}
+function dur(ms){if(ms==null||!isFinite(ms)||ms<0)return"–";const s=Math.floor(ms/1000);if(s<60)return s+" s";const m=Math.floor(s/60);if(m<60)return m+" Min";
+  const hh=Math.floor(m/60);if(hh<48)return hh+" Std"+(m%60?" "+m%60+" Min":"");const d=Math.floor(hh/24);return d+" Tage"+(hh%24?" "+hh%24+" Std":"")}
+function mmss(ms){const s=Math.max(0,Math.ceil(ms/1000)),hh=Math.floor(s/3600),m=Math.floor(s%3600/60),x=s%60;return(hh?hh+":"+String(m).padStart(2,"0"):String(m))+":"+String(x).padStart(2,"0")}
+const VN={ok:"durchgelassen",blocked:"blockiert",blocked_user:"eigene Sperre",allowed:"Ausnahme",error:"fehlerhaft"};
+const isB=v=>v==="blocked"||v==="blocked_user";
+const RM=matchMedia("(prefers-reduced-motion: reduce)").matches;
+const LEDH={wifi:"WLAN-Verbindung unterbrochen",selftest:"Der Blocker antwortet nicht richtig",nolist:"Keine Sperrliste geladen",upstream:"Das Internet antwortet nicht"};
+const LEDN={off:"aus",wifi:"rot, blinkt",selftest:"rot",nolist:"orange",upstream:"lila, blinkt"};
+
+async function api(path,data){
+  const o=data?{method:"POST",headers:{"X-DNSB":"1","Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams(data)}:{cache:"no-store"};
+  const r=await fetch(path,o);let j={};try{j=await r.json()}catch(e){}
+  if(!r.ok)throw new Error(j.error||"Fehler "+r.status);return j}
+function toast(m,k){const t=h("div",{class:"toast"+(k?" "+k:""),role:"status"},m);$("#toasts").append(t);
+  requestAnimationFrame(()=>requestAnimationFrame(()=>t.classList.add("in")));
+  setTimeout(()=>{t.classList.remove("in");setTimeout(()=>t.remove(),300)},3400)}
+function setNum(el,v,f=fmt){if(v==null||!isFinite(v)){el.textContent="–";el._v=null;return}
+  const a=el._v;el._v=v;if(RM||a==null||a===v){el.textContent=f(v);return}
+  cancelAnimationFrame(el._r);const t0=performance.now();
+  const step=t=>{const k=Math.min(1,(t-t0)/700),e=1-Math.pow(1-k,3);el.textContent=f(a+(v-a)*e);if(k<1)el._r=requestAnimationFrame(step)};
+  el._r=requestAnimationFrame(step)}
+
+/* Hell / dunkel */
+const root=document.documentElement;
+function themeIcon(){const b=$("#theme");b.textContent="";b.append(icon(root.getAttribute("data-theme")==="light"?"moon":"sun"))}
+$("#theme").addEventListener("click",()=>{const t=root.getAttribute("data-theme")==="light"?"dark":"light";root.setAttribute("data-theme",t);
+  try{localStorage.setItem("dnsb-theme",t)}catch(e){}themeIcon()});
+themeIcon();
+
+/* Zustand */
+let st=null,rate=[],prev=null,tab="log",busy=false,pauseEnd=0,pauseTotal=0,lastTop=0,chartG=null;
+const LS={items:[],seen:new Set(),f:"all",q:"",live:true,loaded:false,since:0,up:0};
+
+async function loadStatus(){
+  let j;try{j=await api("/api/status")}catch(e){document.body.classList.add("offline");setPill("err","Keine Verbindung");
+    $("#sub").textContent="Gerät antwortet nicht – versuche es weiter …";return false}
+  document.body.classList.remove("offline");const now=performance.now();
+  if(prev&&j.uptime_ms>=prev.up&&j.total>=prev.total){const dt=(now-prev.t)/60000;if(dt>.01)rate.push((j.total-prev.total)/dt)}else if(prev)rate=[];
+  if(rate.length>60)rate=rate.slice(-60);prev={t:now,total:j.total,up:j.uptime_ms};st=j;render();return true}
+function setPill(c,t){$("#pill").className="pill "+c;$("#pill-t").textContent=t}
+
+function render(){
+  const s=st,y=s.system||{};
+  let c="ok",pill="Geschützt",eb="Alles in Ordnung",hl="Dein Netzwerk ist geschützt",sl="Werbung und Tracker werden für alle Geräte im Heimnetz herausgefiltert.";
+  if(s.paused){c="pause";pill="Pausiert";eb="Pause";hl="Schutz pausiert";sl=s.pause_ms<0?"Bis du ihn wieder einschaltest, wird nichts blockiert.":"Er schaltet sich gleich von selbst wieder ein."}
+  else if(!s.gravity){c="err";pill="Keine Sperrliste";eb="Achtung";hl="Noch keine Sperrliste geladen";sl=s.update&&s.update.running?"Die Liste wird gerade heruntergeladen …":"Unter „Sperrlisten“ kannst du sie neu laden."}
+  else if(y.led&&y.led!=="off"){c=y.led==="upstream"?"warn":"err";pill="Achtung";eb="Problem erkannt";hl=LEDH[y.led]||"Es gibt ein Problem";sl=y.led_text||""}
+  document.body.dataset.state=c;setPill(c,pill);
+  $("#eyebrow").textContent=eb;$("#headline").textContent=hl;$("#subline").textContent=sl;
+  $("#sub").textContent=(y.ip||location.host)+" · läuft seit "+dur(s.uptime_ms);
+  $("#testb").hidden=!y.test_build;
+  const p=Math.max(0,Math.min(100,+s.blocked_pct||0)),C=2*Math.PI*84,arc=$("#arc");
+  arc.style.strokeDasharray=C.toFixed(1);arc.style.strokeDashoffset=(C*(1-p/100)).toFixed(1);setNum($("#pct"),p,pct1);
+  setNum($("#v-total"),s.total);setNum($("#v-blocked"),s.blocked);setNum($("#v-grav"),s.gravity);
+  $("#s-blocked").textContent=s.allowed?fmt(s.allowed)+" per Ausnahme erlaubt":"Werbung & Tracker";
+  const u=s.update||{};
+  $("#s-grav").textContent=u.running?"wird gerade aktualisiert …":u.last_ago_ms>=0?"aktualisiert vor "+dur(u.last_ago_ms):"Domains, aus dem Speicher";
+  const r=rate.slice(-5);$("#v-rate").textContent=r.length?fmt(r.reduce((a,b)=>a+b,0)/r.length):"–";
+  const f=$("#facts");f.textContent="";const fact=(k,v)=>h("span",{class:"fact"},k+" ",h("b",null,v));
+  f.append(fact("Upstream",(s.upstream||"–").replace(/:53$/,"")));
+  if(y.rssi!=null)f.append(fact("WLAN",y.rssi+" dBm"));
+  f.append(fact("Selbsttests",y.selftest_failed?fmt(y.selftest_failed)+" Fehler":"ok"));
+  renderSpark();renderChart();renderPause();
+  if(tab==="sys")renderSys();if(tab==="src")renderUpd()}
+
+/* Kurven */
+function smooth(p,base){if(!p.length)return"";let d="M"+p[0][0].toFixed(1)+","+p[0][1].toFixed(1);
+  for(let i=0;i<p.length-1;i++){const a=p[i-1]||p[i],b=p[i],c=p[i+1],e=p[i+2]||c,t=.18;
+    const x1=b[0]+(c[0]-a[0])*t,y1=Math.min(base,b[1]+(c[1]-a[1])*t),x2=c[0]-(e[0]-b[0])*t,y2=Math.min(base,c[1]-(e[1]-b[1])*t);
+    d+=" C"+x1.toFixed(1)+","+y1.toFixed(1)+" "+x2.toFixed(1)+","+y2.toFixed(1)+" "+c[0].toFixed(1)+","+c[1].toFixed(1)}return d}
+function renderSpark(){const v=rate.slice(-40),W=120,H=32,l=$("#spark-l"),a=$("#spark-a");
+  if(v.length<2){l.setAttribute("d","");a.setAttribute("d","");return}
+  const mx=Math.max(1,...v),p=v.map((y,i)=>[i*W/(v.length-1),H-2-(y/mx)*(H-6)]),d=smooth(p,H);
+  l.setAttribute("d",d);a.setAttribute("d",d+" L"+W+","+H+" L0,"+H+" Z")}
+function niceMax(v){const e=Math.pow(10,Math.floor(Math.log10(v))),f=v/e;return(f<=1?1:f<=2?2:f<=5?5:10)*e}
+function renderChart(){
+  const H=st.hourly||[],n=H.length;if(n<2)return;
+  const W=600,HH=160,top=12,mx=niceMax(Math.max(4,...H.map(x=>x[0])));
+  const X=i=>i*W/(n-1),Y=v=>HH-(v/mx)*(HH-top);
+  const lt=smooth(H.map((x,i)=>[X(i),Y(x[0])]),HH),lb=smooth(H.map((x,i)=>[X(i),Y(x[1])]),HH);
+  $("#c-lt").setAttribute("d",lt);$("#c-at").setAttribute("d",lt+" L"+W+","+HH+" L0,"+HH+" Z");
+  $("#c-lb").setAttribute("d",lb);$("#c-ab").setAttribute("d",lb+" L"+W+","+HH+" L0,"+HH+" Z");
+  const g=$("#c-grid"),yl=$("#c-yl");g.textContent="";yl.textContent="";
+  for(const k of [.5,1]){const y=Y(mx*k),l=document.createElementNS(SVG,"line");
+    l.setAttribute("x1",0);l.setAttribute("x2",W);l.setAttribute("y1",y);l.setAttribute("y2",y);g.append(l);
+    const t=h("span",{class:"ylab"},fmt(mx*k));t.style.top=(y/HH*100)+"%";yl.append(t)}
+  $("#c-empty").hidden=!H.every(x=>!x[0]);chartG={n,Y,HH}}
+function hourLabel(i){const back=chartG.n-1-i,up=st.uptime_ms,hIdx=Math.floor(up/3600000)-back;if(hIdx<0)return"vor dem Start";
+  if(st.wall>0){const start=st.wall*1000-(up-hIdx*3600000),end=back===0?st.wall*1000:start+3600000;
+    const f=t=>new Date(t).toLocaleTimeString("de-DE",{hour:"2-digit",minute:"2-digit"});return f(start)+" – "+f(end)+" Uhr"}
+  return back===0?"laufende Stunde":"vor "+back+" Std"}
+function chartHover(ev){if(!st||!chartG)return;const el=$("#chart"),r=el.getBoundingClientRect(),pt=ev.touches?ev.touches[0]:ev;
+  const i=Math.max(0,Math.min(chartG.n-1,Math.round((pt.clientX-r.left)/r.width*(chartG.n-1)))),v=st.hourly[i],xp=i/(chartG.n-1)*100;
+  const cur=$("#cursor"),d1=$("#cd1"),d2=$("#cd2"),tip=$("#tip");cur.hidden=d1.hidden=d2.hidden=tip.hidden=false;
+  cur.style.left=d1.style.left=d2.style.left=xp+"%";d1.style.top=(chartG.Y(v[0])/chartG.HH*100)+"%";d2.style.top=(chartG.Y(v[1])/chartG.HH*100)+"%";
+  tip.textContent="";tip.append(h("b",null,hourLabel(i)),h("div",null,h("span",{class:"lg teal"},fmt(v[0])+" Anfragen")),h("div",null,h("span",{class:"lg amber"},fmt(v[1])+" blockiert")));
+  const w=tip.offsetWidth,x=xp/100*r.width;tip.style.left=Math.max(w/2,Math.min(r.width-w/2,x))+"px"}
+function chartLeave(){["#cursor","#tip","#cd1","#cd2"].forEach(s=>{$(s).hidden=true})}
+{const c=$("#chart");c.addEventListener("mousemove",chartHover);c.addEventListener("mouseleave",chartLeave);
+  c.addEventListener("touchstart",chartHover,{passive:true});c.addEventListener("touchmove",chartHover,{passive:true});
+  c.addEventListener("touchend",()=>setTimeout(chartLeave,1500))}
+
+/* Pause */
+function renderPause(){const p=st.paused;$("#paused").hidden=!p;$("#pause-seg").hidden=p;
+  if(!p){pauseEnd=0;pauseTotal=0;return}
+  if(st.pause_ms<0)pauseEnd=-1;else{const end=Date.now()+st.pause_ms;if(pauseEnd<=0||Math.abs(end-pauseEnd)>2000)pauseEnd=end;if(!pauseTotal||st.pause_ms>pauseTotal)pauseTotal=st.pause_ms}
+  tickPause()}
+function tickPause(){if(!st||!st.paused)return;
+  if(pauseEnd<0){$("#cd").textContent="unbegrenzt";$("#cd-bar").style.width="100%";$("#pill-t").textContent="Pausiert";return}
+  const left=Math.max(0,pauseEnd-Date.now());$("#cd").textContent=mmss(left);
+  $("#cd-bar").style.width=(pauseTotal?left/pauseTotal*100:0)+"%";$("#pill-t").textContent="Pausiert · "+mmss(left)}
+setInterval(tickPause,1000);
+$$("#pause-seg button").forEach(b=>b.addEventListener("click",async()=>{const m=+b.dataset.m;
+  try{await api("/api/pause",{minutes:m});pauseTotal=m*60000;pauseEnd=0;
+    toast(m?"Schutz für "+b.textContent+" pausiert":"Schutz pausiert, bis du ihn wieder einschaltest");await loadStatus()}catch(e){toast(e.message,"err")}}));
+$("#resume").addEventListener("click",async()=>{try{await api("/api/resume",{});toast("Schutz ist wieder aktiv");await loadStatus()}catch(e){toast(e.message,"err")}});
+
+/* Domain prüfen */
+$("#chk-f").addEventListener("submit",async ev=>{ev.preventDefault();const d=$("#chk").value.trim();if(!d)return;const out=$("#chk-r");
+  try{const j=await api("/api/check?domain="+encodeURIComponent(d)),v=j.verdict,b=isB(v);
+    const txt=v==="blocked"?(j.list_match&&j.list_match!==j.domain?"Wird blockiert – über den Listeneintrag "+j.list_match:"Wird blockiert – steht auf der Sperrliste")
+      :v==="blocked_user"?"Wird blockiert – eigene Sperre":v==="allowed"?"Wird durchgelassen – Ausnahme":"Wird durchgelassen";
+    out.textContent="";
+    out.append(h("div",{class:"res "+(b?"amber":v==="allowed"?"blue":"teal")},icon(b?"ban":"check"),
+      h("div",{class:"res-t"},h("b",{text:j.domain,title:j.domain}),h("span",{text:txt})),
+      b?h("button",{class:"btn sm",type:"button",onclick:()=>addTo("allow",j.domain)},"Erlauben")
+       :v==="ok"?h("button",{class:"btn sm",type:"button",onclick:()=>addTo("deny",j.domain)},"Sperren"):null))}
+  catch(e){out.textContent="";out.append(h("div",{class:"res red"},icon("alert"),h("div",{class:"res-t"},h("span",{text:e.message}))))}});
+
+/* Live-Protokoll */
+const key=e=>e.up+"|"+e.n+"|"+e.q+"|"+e.v;
+const match=e=>(LS.f==="all"||(LS.f==="blocked"?isB(e.v):!isB(e.v)&&e.v!=="error"))&&(!LS.q||(e.n||"").includes(LS.q));
+function when(e){return e.t>0?new Date(e.t*1000).toLocaleTimeString("de-DE"):"vor "+dur(st?st.uptime_ms-e.up:0)}
+function logRow(e,isNew){const n=e.n||"(Root)";
+  return h("div",{class:"lrow v-"+e.v+(isNew?" new":"")},
+    h("span",{class:"lt"},when(e)),
+    h("span",{class:"ld"},h("i",{class:"vd"}),h("span",{class:"dn",title:n},n)),
+    h("span",{class:"lq"},e.q),
+    h("span",{class:"lv"},VN[e.v]||e.v),
+    isB(e.v)?h("button",{class:"ab ok",type:"button",title:"Erlauben (Ausnahme anlegen)","aria-label":n+" erlauben",onclick:()=>addTo("allow",e.n)},icon("allow"))
+    :e.v==="ok"&&e.n?h("button",{class:"ab no",type:"button",title:"Sperren","aria-label":n+" sperren",onclick:()=>addTo("deny",e.n)},icon("ban")):h("span"))}
+function logFoot(n){$("#log-count").textContent=fmt(Math.min(n,150))+" von "+fmt(LS.items.length)+" letzten Anfragen"}
+function renderLog(){const box=$("#log");box.textContent="";const rows=LS.items.filter(match);
+  if(!rows.length)box.append(h("div",{class:"empty"},LS.items.length?"Keine Einträge für diesen Filter.":"Noch keine Anfragen. Sobald ein Gerät etwas aufruft, erscheint es hier."));
+  else{const fr=document.createDocumentFragment();rows.slice(0,150).forEach(e=>fr.append(logRow(e,false)));box.append(fr)}
+  logFoot(rows.length)}
+function prependLog(fresh){const box=$("#log"),rows=fresh.filter(match);
+  if(rows.length){const em=box.querySelector(".empty");if(em)em.remove();const fr=document.createDocumentFragment();
+    rows.forEach(e=>fr.append(logRow(e,true)));box.prepend(fr);while(box.children.length>150)box.lastChild.remove()}
+  logFoot(LS.items.filter(match).length)}
+async function loadLog(full){if(!st)return;const reboot=LS.up&&st.uptime_ms<LS.up;LS.up=st.uptime_ms;full=full||!LS.loaded||reboot;
+  let j;try{j=await api("/api/log?limit=200"+(full?"":"&since="+LS.since))}catch(e){return}
+  if(full){LS.items=j.entries.slice(0,200);LS.loaded=true;LS.seen=new Set(LS.items.map(key));LS.since=LS.items.length?LS.items[0].up:0;renderLog();return}
+  const fresh=j.entries.filter(e=>!LS.seen.has(key(e)));if(!fresh.length)return;
+  LS.items=fresh.concat(LS.items).slice(0,200);LS.seen=new Set(LS.items.map(key));LS.since=LS.items[0].up;prependLog(fresh)}
+$$("#log-f .chip").forEach(b=>b.addEventListener("click",()=>{LS.f=b.dataset.f;$$("#log-f .chip").forEach(x=>x.classList.toggle("on",x===b));renderLog()}));
+$("#log-q").addEventListener("input",ev=>{LS.q=ev.target.value.trim().toLowerCase();renderLog()});
+$("#live").addEventListener("click",ev=>{LS.live=!LS.live;const b=ev.currentTarget;b.classList.toggle("on",LS.live);b.setAttribute("aria-pressed",String(LS.live));if(LS.live)loadLog()});
+
+/* Top-Listen */
+async function loadTop(){lastTop=Date.now();let j;try{j=await api("/api/top")}catch(e){return}
+  for(const[id,l,c]of[["#top-b",j.blocked,"amber"],["#top-q",j.queried,"teal"]]){const box=$(id),first=!box.dataset.done;box.textContent="";box.dataset.done="1";
+    if(!l.length){box.append(h("div",{class:"empty"},"Noch keine Daten"));continue}
+    const mx=l[0][1]||1;l.forEach((x,i)=>{const bar=h("i",{class:"tb "+c}),w=Math.max(4,x[1]/mx*100)+"%";bar.style.width=first&&!RM?"0%":w;
+      box.append(h("div",{class:"trow"},bar,h("span",{class:"rk"},String(i+1)),h("span",{class:"dn",title:x[0]},x[0]),h("span",{class:"cnt"},fmt(x[1]))));
+      if(first&&!RM)requestAnimationFrame(()=>requestAnimationFrame(()=>{bar.style.width=w}))})}}
+
+/* Eigene Listen */
+async function loadList(w){let j;try{j=await api("/api/"+w)}catch(e){return}renderList(w,j.domains)}
+function renderList(w,ds){$("#"+w+"-n").textContent=ds.length?" "+ds.length:"";const ul=$("#"+w+"-list");ul.textContent="";
+  if(!ds.length){ul.append(h("div",{class:"empty"},w==="allow"?"Noch keine Ausnahmen. Was hier steht, wird nie blockiert.":"Noch keine eigenen Sperren. Was hier steht, wird immer blockiert."));return}
+  ds.forEach(d=>ul.append(h("div",{class:"urow"},h("span",{class:"dn",title:d},d),
+    h("button",{class:"icon-btn sm",type:"button",title:"Entfernen","aria-label":d+" entfernen",onclick:async()=>{
+      try{const j=await api("/api/"+w,{action:"remove",domain:d});renderList(w,j.domains);toast("Entfernt: "+d)}catch(e){toast(e.message,"err")}}},icon("x")))))}
+async function addTo(w,d){if(!d)return;try{const j=await api("/api/"+w,{action:"add",domain:d});renderList(w,j.domains);
+  toast(w==="allow"?"Erlaubt: "+d+" – wirkt in etwa 10 Sekunden":"Gesperrt: "+d+" – bei schon besuchten Seiten, sobald der Zwischenspeicher abläuft")}catch(e){toast(e.message,"err")}}
+$$("form.add").forEach(f=>f.addEventListener("submit",ev=>{ev.preventDefault();const i=f.querySelector("input"),d=i.value.trim();if(d){addTo(f.dataset.w,d);i.value=""}}));
+
+/* Sperrlisten */
+async function loadSrc(){try{const j=await api("/api/sources");$("#urls").value=j.urls.join("\n")}catch(e){}renderUpd()}
+function renderUpd(){if(!st)return;const u=st.update||{},m=$("#upd-msg");m.textContent="";if(u.running)m.append(h("i",{class:"spin"}));
+  m.append(h("span",{text:(u.message||"")+(!u.running&&u.last_ago_ms>=0?" · vor "+dur(u.last_ago_ms):"")}));$("#upd").disabled=!!u.running;
+  const t=$("#srcres");t.textContent="";(u.sources||[]).forEach(x=>t.append(h("div",{class:"srow"+(x.error?" bad":"")},icon(x.error?"alert":"check"),
+    h("span",{class:"dn",title:x.url},x.url),h("span",{class:"cnt"},x.added?fmt(x.added)+" Domains":""),x.error?h("span",{class:"err-t"},x.error):null)))}
+$("#save-urls").addEventListener("click",async()=>{try{await api("/api/sources",{urls:$("#urls").value});toast("Gespeichert – „Jetzt neu laden“ übernimmt die Listen")}catch(e){toast(e.message,"err")}});
+$("#upd").addEventListener("click",async()=>{try{await api("/api/update",{});toast("Update gestartet – dauert etwa eine Minute");setTimeout(tick,800)}catch(e){toast(e.message,"err")}});
+
+/* System */
+function renderSys(){const s=st,y=s.system||{},g=$("#sys");g.textContent="";
+  const tile=(ic,l,v,sub,extra)=>h("div",{class:"stile"},h("div",{class:"st-l"},ic,l),h("div",{class:"st-v"+(String(v).length>20?" sm":""),title:v},v),sub?h("div",{class:"st-s"},sub):null,extra||null);
+  const meter=(used,total)=>{if(!(total>0))return null;const p=Math.max(0,Math.min(100,used/total*100)),m=h("div",{class:"meter"+(p>85?" hi":"")}),i=h("i");i.style.width=p.toFixed(1)+"%";m.append(i);return m};
+  let wi=icon("wifi"),q="";
+  if(y.rssi!=null){const n=y.rssi>=-55?4:y.rssi>=-67?3:y.rssi>=-75?2:1;q=["","schwach","mittel","gut","sehr gut"][n];wi=h("span",{class:"bars","aria-hidden":"true"});
+    for(let i=1;i<=4;i++){const b=h("i",{class:i<=n?"on":""});b.style.height=(i*25)+"%";wi.append(b)}}
+  g.append(
+    tile(wi,"WLAN",y.rssi!=null?y.rssi+" dBm":"–",[q,y.ssid].filter(Boolean).join(" · ")),
+    tile(icon("chip"),"Arbeitsspeicher",bytes(y.heap_free)+" frei","Tiefstwert "+bytes(y.heap_min),meter(y.heap_total-y.heap_free,y.heap_total)),
+    tile(icon("chip"),"PSRAM",bytes(y.psram_free)+" frei","von "+bytes(y.psram_total),meter(y.psram_total-y.psram_free,y.psram_total)),
+    tile(icon("disk"),"Flash-Speicher",bytes(y.fs_used)+" belegt",y.fs_ok===false?"Fehler: nicht eingebunden":"von "+bytes(y.fs_total),meter(y.fs_used,y.fs_total)),
+    tile(icon("pulse"),"Selbsttests",fmt(y.selftest_ok)+" ok",y.selftest_failed?fmt(y.selftest_failed)+" fehlgeschlagen":"keine Fehler"),
+    tile(h("span",{class:"led "+(y.led||"off")}),"Status-LED",LEDN[y.led]||"–",y.led_text||""),
+    tile(icon("clock"),"Laufzeit",dur(s.uptime_ms),"Start: "+(y.reset||"–")),
+    tile(icon("restart"),"Unerwartete Neustarts",fmt(y.restarts),"seit dem Einstecken"),
+    tile(icon("globe"),"Upstream-DNS",(s.upstream||"–").replace(/:53$/,""),fmt(s.upstream_timeouts)+" ohne Antwort · "+fmt(s.failovers)+" Wechsel"),
+    tile(icon("send"),"Weitergeleitet",fmt(s.forwarded),fmt(s.errors)+" fehlerhaft · "+fmt(s.dropped)+" verworfen"),
+    tile(icon("net"),"Netzwerk",y.ip||"–",y.wifi_drops?fmt(y.wifi_drops)+" WLAN-Abbrüche seit dem Start":"keine WLAN-Abbrüche"),
+    tile(icon("globe"),"IPv6 für die FritzBox",y.ipv6_dns||"noch keine",y.ipv6_dns?(y.ipv6_active?"als DNSv6-Server eintragen":"IPv6-DNS läuft nicht"):"wartet auf die FritzBox (IPv6 im Heimnetz)"),
+    tile(icon("clock"),"Uhrzeit",y.time_set&&s.wall?new Date(s.wall*1000).toLocaleTimeString("de-DE",{hour:"2-digit",minute:"2-digit"})+" Uhr":"nicht gestellt",y.firmware?"Firmware vom "+y.firmware:""))}
+$("#reset").addEventListener("click",async()=>{if(!confirm("Alle Zähler, den Verlauf und das Protokoll zurücksetzen?"))return;
+  try{await api("/api/stats/reset",{});rate=[];prev=null;LS.loaded=false;toast("Statistik zurückgesetzt");await loadStatus();if(tab==="log")loadLog(true)}catch(e){toast(e.message,"err")}});
+
+/* Reiter */
+function show(t){if(!$("#p-"+t))t="log";tab=t;
+  $$("#tabs button").forEach(b=>{const on=b.dataset.t===t;b.classList.toggle("on",on);b.setAttribute("aria-selected",String(on))});
+  $$(".panel").forEach(p=>{p.hidden=p.id!=="p-"+t});try{localStorage.setItem("dnsb-tab",t)}catch(e){}
+  if(t==="log")loadLog(true);else if(t==="top")loadTop();else if(t==="allow"||t==="deny")loadList(t);else if(t==="src")loadSrc();else if(t==="sys"&&st)renderSys()}
+$$("#tabs button").forEach(b=>b.addEventListener("click",()=>show(b.dataset.t)));
+
+/* Takt: alle 2 s, nur wenn die Seite sichtbar ist (schont den ESP) */
+async function tick(){if(busy||document.hidden)return;busy=true;
+  try{if(await loadStatus()){if(tab==="log"&&LS.live)await loadLog();else if(tab==="top"&&Date.now()-lastTop>10000)await loadTop()}}finally{busy=false}}
+let firstTab="log";try{firstTab=localStorage.getItem("dnsb-tab")||"log"}catch(e){}
+loadStatus().then(()=>{show(firstTab);loadList("allow");loadList("deny")});
+setInterval(tick,2000);
+document.addEventListener("visibilitychange",()=>{if(!document.hidden)tick()});
+</script>
+</body>
+</html>
