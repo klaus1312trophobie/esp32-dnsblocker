@@ -231,3 +231,8 @@ added. That comes from the PC, not the ESP. In normal operation the router asks,
   affected).
 - During the nightly list update (about 1 to 2 minutes at 4 a.m.) the ESP answers a bit more slowly. While a changed
   list is written to flash, a single query may get lost; the device then simply asks again after about a second.
+
+## License
+
+[MIT](LICENSE). The blocklists are not part of this repository: the ESP downloads them at runtime from
+[Hagezi](https://github.com/hagezi/dns-blocklists), and their own license applies to them.
