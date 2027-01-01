@@ -1,8 +1,8 @@
-# Persönliche Daten – nie ins Repository
+# Personal data: never commit
 include/config.h
 ota_secret.ini
 
-# Bauprodukte
+# Build outputs
 .pio/
 test_pc/unit_tests
 test_pc/pc_server

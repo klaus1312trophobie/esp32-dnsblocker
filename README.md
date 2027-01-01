@@ -1,228 +1,233 @@
-# DNS-Blocker für ESP32-S3 (N16R8)
+# ESP32-S3 DNS Blocker
 
-Ein kleiner Werbe- und Tracking-Blocker fürs ganze Heimnetz, ähnlich wie Pi-hole.
-Der ESP hängt per USB-Kabel an der FritzBox (nur für Strom) und ist per WLAN im Netz.
+A small ad and tracker blocker for the whole home network, similar to Pi-hole, running on an ESP32-S3 (N16R8).
+The ESP plugs into the router's USB port (for power only) and joins the network over Wi-Fi.
+
+> The web interface, log messages and code comments are currently in **German**.
 
 ```
-Handy/PC ──fragt──> FritzBox ──fragt──> ESP32 ──erlaubt?──> Quad9 (9.9.9.9)
-                                          └─ gesperrt? ──> 0.0.0.0 (Werbung lädt nicht)
+Phone/PC ──asks──> Router ──asks──> ESP32 ──allowed?──> Quad9 (9.9.9.9)
+                                      └─ blocked? ────> 0.0.0.0 (the ad does not load)
 ```
 
-Der normale Datenverkehr (Videos, Downloads, Spiele) läuft **nicht** über den ESP.
-Er beantwortet nur die Frage „welche IP hat diese Domain?“, das kostet weder Bandbreite noch Ping.
+Your normal traffic (videos, downloads, games) does **not** go through the ESP.
+It only answers the question "which IP address does this domain have?", which costs no bandwidth and no ping.
 
-## Was er kann
+**Hardware:** ESP32-S3 DevKitC-1 style board with 16 MB flash and 8 MB PSRAM (N16R8) and an RGB LED on GPIO 48.
+The instructions below use a German FRITZ!Box as the router.
 
-- Sperrt Domains aus Sperrlisten, bis 380.000 im PSRAM. Standard: **Hagezi Pro** (Werbung, Tracker),
-  **Threat Intelligence mini** (Phishing, Malware, Betrug) und die **DoH-Server** – zusammen rund
-  335.000 Domains. Weitere (Light/Normal statt Pro, Fake-Shops, Geräte-Tracker …) lassen sich in der
-  Weboberfläche unter *Sperrlisten* anklicken. Klemmt eine Seite: Domain als Ausnahme eintragen.
-- Lädt die Listen jede Nacht um 4 Uhr per HTTPS neu (mit echter Zertifikatsprüfung) und speichert
-  sie im Flash – nur wenn sich etwas geändert hat. Nach einem Stromausfall blockt er sofort wieder.
-- Weboberfläche unter `http://dnsblocker.local` bzw. der festen IP (siehe unten)
-- Antwortet Quad9 nicht binnen 0,5 s, fragt er zusätzlich den zweiten Server (wer zuerst antwortet,
-  gewinnt). Schweigt der Hauptserver dreimal ganz, wechselt er dauerhaft.
-- Verhindert, dass Geräte am Blocker vorbeigehen: Firefox schaltet sein „DNS über HTTPS“ automatisch ab
-  (über die Signal-Domain `use-application-dns.net`), iCloud Private Relay ebenso (`mask.icloud.com`),
-  und die bekannten DoH-Server (Cloudflare, Google, …) stehen auf einer eigenen Sperrliste.
-  Wer Private Relay behalten will: `icloud.com` als Ausnahme eintragen.
-- Versteht hosts-Listen (`0.0.0.0 domain`) und Adblock-Listen (`||domain^`, inkl. Subdomains)
-- Überwacht sich selbst und startet bei Problemen von allein neu (siehe unten)
+## Features
 
-## Weboberfläche
+- Blocks domains from blocklists, up to 380,000 of them in PSRAM. By default **Hagezi Pro** (ads, trackers),
+  **Threat Intelligence mini** (phishing, malware, scams) and the list of **DoH servers**, about 335,000 domains
+  in total. More lists (Light or Normal instead of Pro, fake shops, device trackers, ...) can be selected with
+  one click in the web interface. If a site breaks, add its domain as an exception.
+- Reloads the lists every night at 4 a.m. over HTTPS (with real certificate checking) and stores them in flash,
+  but only if something changed. After a power cut it blocks again right away.
+- Web interface at `http://dnsblocker.local` or at the static IP (see below)
+- If Quad9 does not answer within 0.5 s, it also asks the second server (first answer wins). If the primary
+  stays silent three times, it switches over permanently.
+- Keeps devices from going around the blocker: Firefox turns off its "DNS over HTTPS" by itself (signal domain
+  `use-application-dns.net`), iCloud Private Relay does the same (`mask.icloud.com`), and the known DoH servers
+  (Cloudflare, Google, ...) are on their own blocklist. To keep Private Relay, add `icloud.com` as an exception.
+- Understands hosts lists (`0.0.0.0 domain`) and Adblock lists (`||domain^`, including subdomains)
+- Monitors itself and restarts on its own when something goes wrong (see below)
 
-Dunkles Leitstand-Design (mit Hell-Modus per Knopf oben rechts), funktioniert auch auf dem Handy.
-Bernstein heißt „blockiert“, Türkis „durchgelassen“.
+## Web interface
 
-- **Oben:** Ring mit dem Anteil blockierter Anfragen, Zähler und „Anfragen pro Minute“ live
-- **Letzte 24 Stunden:** Verlauf aller und der blockierten Anfragen – mit der Maus drüberfahren zeigt die Werte
-- **Schutz pausieren** (5 Min, 30 Min, 1 Std, unbegrenzt) mit Countdown, **Domain prüfen** (sagt auch, welcher Listeneintrag greift)
-- **Live-Protokoll:** neue Anfragen gleiten herein, blockierte sind durchgestrichen; filtern, suchen,
-  und mit einem Klick erlauben bzw. sperren
-- **Top-Listen, Ausnahmen, Eigene Sperren, Sperrlisten** und **System** (WLAN, Speicher, Selbsttests,
-  Status-LED, Neustarts)
+Dark "control room" design (light mode button at the top right), works on phones too.
+Amber means "blocked", teal means "allowed".
 
-Die Seite lädt nichts aus dem Internet nach (keine Schriften, keine Skripte) und funktioniert
-deshalb auch, wenn das Internet weg ist. Ihr Quelltext ist `web/index.html` – beim Kompilieren
-wird sie automatisch in die Firmware gepackt.
+- **Top:** ring with the share of blocked queries, counters and live queries per minute
+- **Last 24 hours:** all queries and blocked queries over time; hover to see the values
+- **Pause blocking** (5 min, 30 min, 1 h, unlimited) with a countdown, and **check a domain** (it also shows which
+  list entry matches)
+- **Live log:** new queries slide in, blocked ones are struck through; filter, search, and allow or block with one click
+- **Top lists, exceptions, own blocks, blocklists** and **system** (Wi-Fi, memory, self-tests, status LED,
+  firmware, restarts)
 
-## Selbstüberwachung
+The page loads nothing from the internet (no fonts, no scripts), so it works even when the internet is down.
+Its source is `web/index.html`; it is packed into the firmware at build time.
 
-| Was wird geprüft | Wann gibt es einen Neustart |
+## Self-monitoring
+
+| What is checked | Restart when |
 |---|---|
-| Hardware-Watchdog auf der DNS-Aufgabe | meldet sich 5 s nicht |
-| Lebenszeichen der DNS-Schleife | 15 s keins |
-| Selbsttest: der ESP schickt sich alle 30 s eine echte DNS-Anfrage | 3 × hintereinander keine Antwort |
-| WLAN | 15 Minuten weg, obwohl er ständig neu verbindet |
-| Arbeitsspeicher | 1 Minute lang unter 16 KB frei |
+| Hardware watchdog on the DNS task | it does not report for 5 s |
+| Heartbeat of the DNS loop | none for 15 s |
+| Self-test: the ESP sends itself a real DNS query every 30 s | 3 failures in a row |
+| Wi-Fi | gone for 15 minutes although it keeps reconnecting |
+| Memory | less than 16 KB free for 1 minute |
 
-- In der ersten Minute nach dem Start greift die Überwachung nicht (Schonfrist).
-- **Kein** Neustart, wenn nur das Internet weg ist. Der Selbsttest braucht kein Internet, ein Neustart würde da nicht helfen.
-- Nach einem Neustart ist der ESP in etwa 10 Sekunden zurück und blockt sofort mit der gespeicherten Liste.
-- Unter *System* in der Weboberfläche stehen der Grund für den letzten Neustart (z. B. „Selbstüberwachung: DNS-Aufgabe hing“
-  oder „Spannungseinbruch“), die Zahl der Neustarts seit dem Einstecken und die Ergebnisse der Selbsttests.
-  Steigt die Zahl der Neustarts, stimmt etwas nicht. Dann bitte die Ausgabe im seriellen Monitor ansehen.
-- **Nutzt dein WLAN eine Nachtabschaltung** (FritzBox „Nachtschaltung“): Dann startet der ESP nachts alle 15 Minuten
-  neu. Das schadet nicht, aber in der Zeit gibt es dann ohnehin kein WLAN.
+- During the first minute after boot the monitoring does nothing (grace period).
+- **No** restart if only the internet is down: the self-test does not need the internet, and a restart would not help.
+- After a restart the ESP is back in about 10 seconds and blocks right away with the stored list.
+- The *System* tab of the web interface shows the reason for the last restart, the number of unexpected restarts
+  since power-on and the self-test results. If the number of restarts keeps growing, something is wrong; check the
+  serial monitor.
+- **If your Wi-Fi has a night-time shutdown** (FRITZ!Box "Nachtschaltung"), the ESP restarts every 15 minutes during
+  that time. That does no harm, there is no Wi-Fi then anyway.
+- **Crash protection:** after 3 crashes in a row only the bare minimum runs (*safe mode*: forwarding only, no
+  blocklist, no list updates), so that the internet keeps working. Unplug and plug it back in to return to normal.
+  If a list update ended in a crash, the next one waits for an hour.
 
-- **Absturzschutz:** Nach 3 Abstürzen in Folge läuft nur das Nötigste (*Sicherheitsmodus*: nur
-  weiterleiten, keine Sperrliste, kein Listen-Update), damit das Internet geht. Nach Strom aus/an
-  wieder normal. Endete das Listen-Update im Absturz, wartet er eine Stunde.
+## Status LED
 
-## Status-LED
+The RGB LED on the board is normally **off**. It only lights up when there is a problem:
 
-Die RGB-LED auf dem Board ist normalerweise **aus**. Sie leuchtet nur bei Problemen:
-
-| LED | Bedeutung |
+| LED | Meaning |
 |---|---|
-| aus | alles in Ordnung |
-| rot blinkend | WLAN weg |
-| rot dauerhaft | Selbsttest schlägt fehl (Neustart folgt gleich) |
-| orange | keine Sperrliste geladen, es wird nichts geblockt |
-| lila blinkend | Internet/Quad9 antwortet nicht (mind. jede 4. Anfrage, ab 5 pro Minute) |
+| off | everything is fine |
+| red, blinking | Wi-Fi is gone |
+| red, steady | self-test is failing (a restart follows soon) |
+| orange | no blocklist loaded, nothing is blocked |
+| purple, blinking | internet / Quad9 does not answer (at least every 4th query, from 5 per minute) |
 
-Der aktuelle Zustand steht auch in der Weboberfläche unter *System*. In `config.h`:
-`STATUS_LED_MODE 0` schaltet die LED ganz ab, `STATUS_LED_BRIGHTNESS` stellt die Helligkeit ein.
+The current state is also shown in the web interface under *System*. In `config.h`, `STATUS_LED_MODE 0` turns the
+LED off completely and `STATUS_LED_BRIGHTNESS` sets its brightness.
 
-## Ordner
+## Folders
 
-| Pfad | Inhalt |
+| Path | Content |
 |---|---|
-| `lib/dnsblock/` | die ganze Logik (DNS, Listen, Filter, Statistik, Web-API, Selbstüberwachung) |
-| `src/main.cpp` | ESP-spezifisch: WLAN, Flash, Download, Webserver, LED |
-| `web/index.html` | die Weboberfläche (wird beim Bauen automatisch eingepackt) |
-| `include/config.example.h` | Vorlage für deine Einstellungen |
-| `test_pc/` | Tests: am PC (gleicher Code, ohne ESP) und `test_device.py` am echten ESP |
-| `tools/` | Hilfsprogramme: Stammzertifikate erzeugen, Weboberfläche einpacken |
-| `gehaeuse/` | 3D-Druck-Gehäuse (STL + OpenSCAD) |
+| `lib/dnsblock/` | all the logic (DNS, lists, filter, statistics, web API, self-monitoring) |
+| `src/main.cpp` | ESP-specific part: Wi-Fi, flash, downloads, web server, LED |
+| `web/index.html` | the web interface (packed into the firmware at build time) |
+| `include/config.example.h` | template for your settings |
+| `test_pc/` | tests: on the PC (same code, no ESP needed) and `test_device.py` against the real ESP |
+| `tools/` | helper scripts: create root certificates, pack the web page, upload over Wi-Fi |
+| `enclosure/` | 3D-printable case (STL + OpenSCAD) |
 
-## 1. Einstellungen
+## 1. Settings
 
-`include/config.h` öffnen (Kopie von `config.example.h`) und eintragen:
+Copy `include/config.example.h` to `include/config.h` and fill in:
 
-- `WIFI_SSID` / `WIFI_PASSWORD`
-- `STATIC_IP`: eine freie Adresse **außerhalb** des DHCP-Bereichs der FritzBox.
-  Den Bereich findest du unter *Heimnetz → Netzwerk → Netzwerkeinstellungen → IPv4-Einstellungen*
-  (z. B. „192.168.178.20 bis 192.168.178.200“, dann passt `192.168.178.253`).
-- optional `WEB_PASSWORD` (Benutzer ist dann `admin`)
+- `WIFI_SSID` / `WIFI_PASSWORD` (the ESP32 only supports 2.4 GHz)
+- `STATIC_IP`: a free address **outside** the router's DHCP range. On a FRITZ!Box you find the range under
+  *Home Network → Network → Network Settings → IPv4 settings* (German: *Heimnetz → Netzwerk →
+  Netzwerkeinstellungen → IPv4-Einstellungen*). If it says 192.168.178.20 to 192.168.178.200,
+  then `192.168.178.253` is fine.
+- optionally `WEB_PASSWORD` (user name is then `admin`). Without it, anyone in your network can open the web
+  interface.
 
-## 2. Bauen und flashen
+Also copy `ota_secret.example.ini` to `ota_secret.ini` and set a long random password. It protects updates over
+Wi-Fi, and the build does not work without this file. Neither `config.h` nor `ota_secret.ini` is committed to git.
+
+## 2. Build and flash
 
 ```bash
-pio run              # nur bauen
-pio run -t upload    # auf den ESP schreiben
-pio device monitor   # Ausgabe ansehen (115200 Baud)
+pio run              # build only
+pio run -t upload    # write to the ESP
+pio device monitor   # watch the output (115200 baud)
 ```
 
-Flashen klappt über beide USB-Buchsen des Boards, die Ausgabe kommt auch auf beiden an.
+Flashing works over both USB ports of the board, and the output appears on both.
 
-### Updates übers WLAN
+After a few seconds the monitor should show `WLAN verbunden, IP 192.168.178.253` (connected), and shortly after
+`Fertig: ... Domains` (done; the first download takes about 1 to 2 minutes). Then open `http://192.168.178.253`
+in a browser and check that the page loads.
 
-Nach dem ersten Flashen per USB geht jedes weitere Update übers WLAN – der ESP bleibt an der FritzBox:
+### Updates over Wi-Fi
+
+After the first flash over USB, every further update goes over Wi-Fi, so the ESP can stay at the router:
 
 ```bash
 pio run -e ota -t upload
 ```
 
-Das Passwort steht in `ota_secret.ini` (Vorlage: `ota_secret.example.ini`, nicht weitergeben).
-Der ESP prüft die neue Firmware vollständig, bevor er sie aktiviert; geht etwas schief, läuft die
-alte weiter. DNS fällt nur für ein paar Sekunden beim Neustart aus.
+The target address is set in `platformio.ini` (`[env:ota]`), so change it if you use another `STATIC_IP`.
+The ESP checks the new firmware completely before activating it; if anything goes wrong, the old one keeps running.
+DNS is only gone for a few seconds while it restarts.
 
-**Bewährungsprobe:** Eine neue Firmware wird erst übernommen, wenn sie 90 s läuft, ihre
-Selbsttests besteht und eine Anfrage an Quad9 beantwortet bekommt. Stürzt sie vorher ab oder
-arbeitet sie 10 Minuten lang nicht richtig, startet der ESP von selbst wieder die alte. Das
-Upload-Werkzeug wartet darauf und meldet, ob sie übernommen oder zurückgerollt wurde.
-Im Monitor sollte nach ein paar Sekunden stehen: `WLAN verbunden, IP 192.168.178.253`
-und kurz danach `Fertig: ... Domains` (der erste Download dauert etwa 1–2 Minuten).
+**Probation:** new firmware is only kept once it has run for 90 s, passed its self-tests and received an answer from
+Quad9. If it crashes before that, or does not work properly for 10 minutes, the ESP goes back to the old firmware by
+itself. The upload tool waits for this and reports whether the update was kept or rolled back.
 
-Dann `http://192.168.178.253` im Browser öffnen und prüfen, ob die Seite kommt.
+## 3. Set up the router (FRITZ!Box)
 
-## 3. FritzBox einrichten
+Do this only when the web interface works and the *Sperrliste* (blocklist) tile shows more than 0 domains.
 
-Erst einrichten, wenn die Weboberfläche läuft und „Domains auf der Sperrliste“ > 0 zeigt.
+1. *Internet → Account Information → DNS Server* (German: *Internet → Zugangsdaten → DNS-Server*)
+   - *Use other DNSv4 servers*: set **both** the preferred and the alternative server to the ESP's IP address.
+     (If the alternative is a public server such as Quad9, the FRITZ!Box sometimes asks it directly and the blocker is
+     bypassed.)
+   - *Use other DNSv6 servers*: set **both** to the ESP's IPv6 address. The web interface shows it under *System*,
+     tile *IPv6 für die FritzBox*; it starts with `fd`. **Important:** without this entry the FRITZ!Box keeps asking
+     your internet provider over IPv6, and many ads get past the ESP.
+   - Turn **off** *DNS over TLS* (encrypted name resolution), otherwise the FRITZ!Box asks past the ESP.
+   - Turn off the *fallback to public DNS servers*, if your box has that option.
+2. Apply.
 
-1. *Internet → Zugangsdaten → DNS-Server*
-   - „Andere DNSv4-Server verwenden“: **bevorzugter und alternativer** DNSv4-Server = IP des ESP.
-     (Steht als Alternative Quad9 drin, fragt die FritzBox manchmal direkt dort und der Blocker wird umgangen.)
-   - „Andere DNSv6-Server verwenden“: **bevorzugter und alternativer** DNSv6-Server = IPv6-Adresse des ESP
-     (steht in der Weboberfläche unter *System → IPv6 für die FritzBox*, beginnt mit `fd`).
-     **Wichtig:** Ohne diesen Eintrag fragt die FritzBox über IPv6 weiter beim Internetanbieter, und viel
-     Werbung kommt am ESP vorbei.
-   - „Verschlüsselte Namensauflösung (DNS over TLS)“ **aus**, sonst fragt die FritzBox am ESP vorbei.
-   - Falls vorhanden: „Fallback auf öffentliche DNS-Server“ **aus**.
-2. Übernehmen.
+Menu names differ slightly between FRITZ!OS versions and languages.
 
-Die Menünamen können je nach FRITZ!OS-Version leicht abweichen.
+**To undo it**, switch back to the DNS servers assigned by your internet provider. This is also the emergency plan if
+the ESP ever fails (otherwise there is no internet then).
 
-**Rückgängig machen:** dort wieder „Vom Internetanbieter zugewiesene DNSv4-Server verwenden“ wählen.
-Das ist auch der Notfallplan, wenn der ESP mal ausfällt (dann geht sonst kein Internet).
+### Check that it works
 
-### Prüfen, ob es wirkt
-
-Am PC in einer Konsole:
+On a PC:
 
 ```bash
-nslookup ads.doubleclick.net
+nslookup pagead2.googlesyndication.com 192.168.178.253
 ```
 
-Antwort `0.0.0.0` = blockiert. In der Weboberfläche taucht die Anfrage unter „Letzte Anfragen“ auf.
+asks the ESP directly; the answer `0.0.0.0` means blocked. Without the address at the end the query goes through the
+FRITZ!Box, which drops the `0.0.0.0` answer (DNS rebind protection), so you get no address at all. The queries also show
+up in the web interface under *Live-Protokoll* (live log).
 
-Der ESP beantwortet DNS über IPv4 und IPv6. Seine IPv6-Heimnetz-Adresse wird aus seiner
-Hardware-Adresse gebildet und ändert sich nicht.
+The ESP answers DNS over IPv4 and IPv6. Its home-network IPv6 address is derived from its hardware address and does
+not change.
 
 ## Tests
 
-### Am PC (ohne ESP)
+### On the PC (no ESP needed)
 
 ```bash
 cd test_pc
-make test   # Unit-Tests + Integrationstests mit AddressSanitizer
-make tsan   # dasselbe mit ThreadSanitizer (findet Fehler bei gleichzeitigen Zugriffen)
+make test   # unit tests + integration tests with AddressSanitizer
+make tsan   # the same with ThreadSanitizer (finds errors in concurrent access)
 ```
 
-Benötigt `g++`, `python3` und `dnspython`. Getestet wird u. a.:
-DNS-Pakete (inkl. 300.000 Zufallspakete), Sperrlogik gegen eine Referenz-Implementierung,
-Listenformate, gefälschte Upstream-Antworten, Upstream-Ausfall, TCP, 4.000 gleichzeitige
-Anfragen, Selbstüberwachung (simulierte Hänger, 24 Std. Normalbetrieb ohne Fehlalarm),
-Listen-Update unter Last, Web-API inkl. Schutz gegen fremde Webseiten.
+Needs `g++`, `python3` and `dnspython`. Among other things it tests DNS packets (including 300,000 random ones), the
+blocking logic against a reference implementation, the list formats, forged upstream answers, upstream outages, TCP,
+4,000 concurrent queries, self-monitoring (simulated hangs, 24 h of normal operation without false alarms), the
+update probation logic, reloading lists under load and the web API including protection against foreign websites.
 
-### Am echten ESP (übers Netzwerk)
+### On the real ESP (over the network)
 
 ```bash
-python3 test_pc/test_device.py 192.168.178.253 --schnell    # 1 Minute: läuft alles?
-python3 test_pc/test_device.py 192.168.178.253              # + Last, kaputte Pakete, Listen-Update
+python3 test_pc/test_device.py 192.168.178.253 --schnell    # quick: is everything working?
+python3 test_pc/test_device.py 192.168.178.253              # + load, broken packets, list update
 ```
 
-Für den kompletten Härtetest mit absichtlichen Hängern, Aussetzern, Neustarts und WLAN-Abbruch
-gibt es eine **Test-Firmware** mit eingebauten Testschaltern:
+The full stress test, with deliberate hangs, dropouts, restarts and a Wi-Fi outage, needs a **test firmware** with
+built-in test switches. Only run it while nobody depends on the ESP for DNS:
 
 ```bash
-pio run -e esp32s3_test -t upload                                         # Test-Firmware
-python3 test_pc/test_device.py 192.168.178.253 --destruktiv --dauer 10
-pio run -t upload                                                         # danach wieder die normale!
+pio run -e esp32s3_test -t upload                                         # test firmware
+python3 test_pc/test_device.py 192.168.178.253 --destruktiv --dauer 10    # destructive tests + 10 min soak
+pio run -t upload                                                         # back to the normal firmware!
 ```
 
-Die Weboberfläche zeigt oben „TEST“, solange die Test-Firmware drauf ist.
+While the test firmware is installed, the web interface shows "TEST" at the top.
 
-**Hinweis zu Messwerten vom PC:** Hängt dein PC per Kabel *und* WLAN im Netz, schickt der ESP seine
-Antworten oft an die WLAN-Karte des PCs (so beantwortet Linux die Adressanfragen). Schläft die gerade
-(WLAN-Stromsparen), kommen bis zu 100 ms dazu – das liegt am PC, nicht am ESP. Im Betrieb fragt die
-FritzBox, die schläft nie.
+**About timings measured from a PC:** if your PC is connected by cable *and* Wi-Fi, the ESP often sends its answers to
+the PC's Wi-Fi card (because of how Linux answers address requests). If that card is in power saving, up to 100 ms are
+added. That comes from the PC, not the ESP. In normal operation the router asks, and it never sleeps.
 
-## Grenzen
+## Limits
 
-- **Fällt der ESP aus, geht im ganzen Netz kein Internet** (FritzBox-Einstellung zurückstellen, s. o.).
-- YouTube-Werbung lässt sich per DNS nicht blocken (kommt von denselben Servern wie die Videos).
-  Das kann Pi-hole auch nicht.
-- In der Statistik erscheinen alle Anfragen als von der FritzBox, nicht pro Gerät.
-- Geräte mit fest eingestellter DNS-IP (z. B. manche Smart-TVs mit 8.8.8.8) umgehen den Blocker –
-  per DNS lässt sich eine feste IP nicht sperren. Bekannte DoH-Server über ihren Namen werden gesperrt.
-- Android mit „Privates DNS“ fest auf z. B. `dns.google`: Da dieser Server gesperrt ist, hat das Handy dann
-  kein DNS – „Privates DNS“ auf „Automatisch“ oder „Aus“ stellen.
-- Geräte und FritzBox merken sich DNS-Antworten eine Weile. Gesperrte Antworten gelten nur 10 Sekunden,
-  „Pause“ und „Ausnahme“ wirken also fast sofort. Eine neue *Sperre* für eine schon besuchte Domain
-  greift erst, wenn deren gemerkte Antwort abläuft (je nach Domain Sekunden bis etwa eine Stunde).
-- Eine hängende TCP-DNS-Verbindung hält andere TCP-Anfragen bis zu 3 s auf (UDP, also fast alles, ist nicht betroffen).
-- Während des nächtlichen Listen-Updates (etwa 1 Minute um 4 Uhr) antwortet der ESP etwas langsamer.
-  Hat sich die Liste geändert, wird sie danach etwa 20 Sekunden lang in den Flash geschrieben; dabei kann
-  vereinzelt eine Anfrage verloren gehen – das Gerät fragt dann nach einer Sekunde automatisch nochmal.
+- **If the ESP fails, the whole network has no internet** (revert the router setting, see above).
+- YouTube ads cannot be blocked with DNS (they come from the same servers as the videos). Pi-hole cannot either.
+- In the statistics all queries appear to come from the router, not per device.
+- Devices with a fixed DNS IP address (for example some smart TVs with 8.8.8.8) get around the blocker; DNS cannot
+  block a fixed IP. Known DoH servers are blocked by name.
+- Android with *Private DNS* set to e.g. `dns.google`: that server is blocked, so the phone then has no DNS. Set
+  *Private DNS* to *Automatic* or *Off*.
+- Devices and the router remember DNS answers for a while. Blocked answers are only valid for 10 seconds, so *pause*
+  and *exceptions* take effect almost at once. A new *block* for a domain you already visited applies once its cached
+  answer expires (seconds to about an hour, depending on the domain).
+- A stuck DNS connection over TCP can delay other TCP queries by up to 10 s (UDP, which is almost everything, is not
+  affected).
+- During the nightly list update (about 1 to 2 minutes at 4 a.m.) the ESP answers a bit more slowly. While a changed
+  list is written to flash, a single query may get lost; the device then simply asks again after about a second.
